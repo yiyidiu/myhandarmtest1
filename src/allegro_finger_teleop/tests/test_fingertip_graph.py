@@ -170,6 +170,95 @@ class FingertipGraphTest(unittest.TestCase):
         filt.interrupt()
         self.assertFalse(filt.observed_tip.any())
 
+    def test_measured_contact_replaces_old_separation_and_survives_missing_image(self):
+        from hand_shape import HandShape
+        filt = HandShape(self.open)
+        image = self.open[:, :2].copy()*1000
+        image[[0, 5, 9, 17, 8, 12, 16, 4]] = [
+            [40,100], [0,60], [40,40], [80,55], [0,0], [35,0], [66,0], [69,0]]
+        points = self.open.copy()
+        points[[8,12,16]] = points[4] + filt.width*np.array([[1.6,0,0], [0,1.5,0], [0,0,1.05]])
+        # The preceding open hand must not veto a new measured contact.
+        filt.separated_votes[:] = 3
+        filt.separated_age[:] = 0
+        obs = dict(image_landmarks_px=image, surface_depths_m=np.full(21, .8))
+        filt.opposition_support(points, obs)
+        np.testing.assert_array_equal(filt.observed_tip, [False, False, True])
+        # The primary model has a fixed depth bias. Missing auxiliary frames
+        # do not provide evidence that these unchanged fingertips separated.
+        for _ in range(18):
+            filt.opposition_support(points, {})
+        np.testing.assert_array_equal(filt.observed_tip, [False, False, True])
+        points[16] = points[4] + [0, 0, 1.55*filt.width]
+        for _ in range(3):
+            filt.opposition_support(points, {})
+        self.assertFalse(filt.observed_tip.any())
+
+    def test_tilted_pad_depth_requires_agreement_on_the_same_pair(self):
+        from hand_shape import HandShape
+        filt = HandShape(self.open)
+        image = self.open[:, :2].copy()*1000
+        image[[0,5,9,17,8,12,16,4]] = [
+            [40,100], [0,60], [40,40], [80,55], [0,0], [35,0], [66,0], [69,0]]
+        points = self.open.copy()
+        points[[8,12,16]] = points[4] + filt.width*np.array([[1.6,0,0], [0,1.5,0], [0,0,.8]])
+        depth = np.full(21, .8)
+        depth[16] += .38*filt.width
+        obs = dict(image_landmarks_px=image, surface_depths_m=depth,
+                   independent_tip_gaps=[1.0, 1.1, .5])
+        filt.opposition_support(points, obs)
+        np.testing.assert_array_equal(filt.observed_tip, [False, False, True])
+        for independent, dz in [([.4,1.1,.5], .38*filt.width), ([1.,1.1,.5], .04)]:
+            filt.interrupt()
+            obs['independent_tip_gaps'] = independent
+            depth[16] = .8+dz
+            for _ in range(4):
+                filt.opposition_support(points, obs)
+            self.assertFalse(filt.observed_tip.any())
+
+    def test_visible_knuckle_contact_overrides_a_false_close_tip_estimate(self):
+        from hand_shape import HandShape
+        filt = HandShape(self.open)
+        points = folded_fist()
+        points[HUMAN[1]] = self.open[HUMAN[1]]
+        aim_finger(points, HUMAN[3], points[8]+[.008,0,0])
+        image = self.open[:, :2].copy()*1000
+        image[[0,5,9,17,4,6,7,8,12,16]] = [
+            [40,100],[0,60],[40,40],[80,55],[0,0],[2,0],[5,0],[11,0],[60,0],[50,0]]
+        obs = dict(image_landmarks_px=image, surface_depths_m=np.full(21,.8),
+                   independent_tip_gaps=[.3,1.1,.9])
+        for _ in range(3):
+            filt.opposition_support(points, obs)
+        self.assertFalse(filt.observed_tip.any())
+        self.assertTrue(filt.separated_tip[0])
+        self.mapping.targets(folded_fist())
+        for _ in range(5):
+            self.mapping.targets(points, .05, filt.observed_tip, filt.separated_tip)
+        self.assertEqual(self.mapping.gesture, 'power_grasp')
+        self.assertFalse(self.mapping.contacts)
+
+    def test_fist_shortening_with_different_phalanges_and_thumb_on_knuckles(self):
+        opened, fist = self.open.copy(), folded_fist()
+        lengths = [.035, .025, .028]
+        for hand in (opened, fist):
+            directions = unit(np.diff(hand[HUMAN[0]], axis=0))
+            for j, (length, direction) in enumerate(zip(lengths, directions)):
+                hand[6+j] = hand[5+j]+length*direction
+        mapping = Retargeter(self.model, OPEN, opened)
+        q = settle(mapping, fist)
+        joints = self.model.kinematics(q)[0]
+        robot_length = np.linalg.norm(np.diff(self.model.kinematics(OPEN)[0][:3,1:], axis=1), axis=2).sum(axis=1)
+        human_length = np.linalg.norm(np.diff(opened[HUMAN[:3]], axis=1), axis=2).sum(axis=1)
+        robot_reach = np.linalg.norm(joints[:3,4]-joints[:3,1], axis=1)/robot_length
+        human_reach = np.linalg.norm(fist[HUMAN[:3,3]]-fist[HUMAN[:3,0]], axis=1)/human_length
+        np.testing.assert_allclose(robot_reach, human_reach, atol=.015)
+        self.assertEqual(mapping.gesture, 'power_grasp')
+        self.assertFalse(mapping.contacts)
+        gap = (np.linalg.norm(joints[:3,2:4]-joints[3,4], axis=2)
+               -self.model.pad_radii[3]-self.model.knuckle_radii[:,1:3])
+        self.assertLess(abs(gap.min()), .003)
+        np.testing.assert_allclose(settle(mapping, opened), OPEN, atol=.01)
+
     def test_independent_middle_bend_requires_a_stable_view(self):
         from hand_shape import HandShape
         from test_wrist_hand import long_hand

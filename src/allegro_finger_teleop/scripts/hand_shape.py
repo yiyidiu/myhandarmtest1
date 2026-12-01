@@ -45,6 +45,8 @@ class HandShape:
         self.thumb_witness_age = 0
         self.thumb_evidence = 0
         self.missing_image_frames = 0
+        self.current_tip_evidence = np.zeros(3, dtype=bool)
+        self.tip_gap_at_contact = np.full(3, np.nan)
         if self.image_required:
             view = self.image_view(np.eye(3), wrist_rotation, observation["image_landmarks_px"])
             if view is not None:
@@ -279,6 +281,61 @@ class HandShape:
         unverified = self.hidden_partners & ~self.observed_tip
         return np.r_[unverified, unverified.any() and not self.observed_tip.any()]
 
+    def contact_observation(self, points, rotation, observation):
+        """Associate an RGB-D contact pixel with the projected primary skeleton.
+
+        At a side view the auxiliary detector can exchange index and middle
+        labels while still locating their visible tips. Only reassign a contact
+        when one primary fingertip uniquely explains that measured location.
+        """
+        xy = np.asarray(observation.get("image_landmarks_px"), dtype=float)
+        rotation = np.asarray(rotation, dtype=float)
+        depths = np.asarray(observation.get("surface_depths_m"), dtype=float)
+        if (xy.shape != (21, 2) or rotation.size != 9 or depths.shape != (21,)
+                or not np.isfinite(xy).all() or not np.isfinite(rotation).all()):
+            return observation
+        size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
+        tip_ids = np.array([8, 12, 16])
+        image_gap = np.linalg.norm(xy[tip_ids]-xy[4], axis=1)/size
+        source = int(np.argmin(image_gap))
+        if (image_gap[source] >= .22 or
+                np.min(np.delete(image_gap, source))-image_gap[source] <= .15 or
+                not np.isfinite(depths[[4, tip_ids[source]]]).all() or
+                abs(depths[4]-depths[tip_ids[source]]) >= .018):
+            return observation
+        projection = (points @ rotation.reshape(3, 3).T)[:, :2]
+        a = projection[PALM]-projection[PALM].mean(axis=0)
+        b = xy[PALM]-xy[PALM].mean(axis=0)
+        u, _, vt = np.linalg.svd(a.T @ b)
+        u[:, -1] *= np.linalg.det(u @ vt)
+        roll = u @ vt
+        scale = np.sum((a @ roll)*b)/max(np.sum(a*a), 1e-9)
+        predicted = ((projection-projection[PALM].mean(axis=0)) @ roll*scale
+                     + xy[PALM].mean(axis=0))
+        location = (xy[4]+xy[tip_ids[source]])/2.
+        error = np.linalg.norm(predicted[tip_ids]-location, axis=1)/size
+        target = int(np.argmin(error))
+        gap = np.linalg.norm(points[tip_ids]-points[4], axis=1)/self.width
+        palm_axis = xy[9]-xy[0]
+        root_offset = predicted[CHAINS[target, 0]]-predicted[CHAINS[source, 0]]
+        root_separation = abs(np.cross(palm_axis, root_offset))/max(np.linalg.norm(palm_axis), 1.)
+        if (target == source or error[target] >= .25 or
+                root_separation < 2. or scale <= 0. or
+                np.min(np.delete(error, target))-error[target] <= .15 or
+                gap[target] >= .40 or np.min(np.delete(gap, target))-gap[target] <= .25 or
+                np.linalg.norm(predicted[4]-xy[4])/size >= .20 or
+                np.sqrt(np.mean((predicted[PALM]-xy[PALM])**2))/size >= .10):
+            return observation
+        order = np.arange(21)
+        order[CHAINS[[source, target]].ravel()] = CHAINS[[target, source]].ravel()
+        corrected = dict(observation, image_landmarks_px=xy[order], surface_depths_m=depths[order])
+        world = np.asarray(observation.get("independent_tip_gaps"), dtype=float)
+        if world.shape == (3,):
+            world = world.copy()
+            world[[source, target]] = world[[target, source]]
+            corrected["independent_tip_gaps"] = world
+        return corrected
+
     def edge_opposition(self, gap, xy, observation, covered=None):
         """Retain hidden pairs, or acquire a separately visible RGB-D tip pair."""
         close = gap < .67
@@ -312,14 +369,25 @@ class HandShape:
             self.edge_release[close] = 0
         self.hidden_partners |= close & ~self.observed_tip
         released = self.edge_release >= 2
+        if xy.shape == (21, 2) and np.isfinite(xy).all():
+            released |= apart & ((gap > 1.) | (image_gap > .65))
         just_released = released & (self.observed_tip | self.hidden_partners)
         self.release_frames = np.where(just_released, 5, np.maximum(0, self.release_frames - 1))
         self.hidden_partners[released] = False
         self.observed_tip[released] = False
+        self.tip_gap_at_contact[released] = np.nan
         # A missing or contradictory witness clears acquisition immediately.
         self.tip_evidence_frames = np.where(
             witness, np.minimum(self.tip_evidence_frames + 1, 3), 0)
-        acquired = self.tip_evidence_frames >= 2
+        acquired = witness
+        self.current_tip_evidence = acquired | just_released
+        self.tip_gap_at_contact[acquired] = gap[acquired]
+        if acquired.any():
+            other = ((self.observed_tip | self.hidden_partners) & ~acquired
+                     & (gap > np.min(gap[acquired])+.35))
+            self.observed_tip[other] = False
+            self.hidden_partners[other] = False
+            self.release_frames[other] = 5
         self.observed_tip |= acquired
         self.hidden_partners[acquired] = False
         self.surface_memory.fill(0)
@@ -341,7 +409,7 @@ class HandShape:
             # proximity to that finger must not manufacture a tip-to-tip grasp,
             # especially when a different finger is extended from a fist.
             covered = ((knuckles < .25) & (image_gap > knuckles - .02)
-                       & (reach < .85) & (gap > .25))
+                       & (reach < .85) & ((gap > .25) | (knuckles+.06 < image_gap)))
         if self.edge_on:
             return self.edge_opposition(gap, xy, observation, covered)
         other = np.array([np.min(np.delete(gap, i)) for i in range(3)])
@@ -358,7 +426,13 @@ class HandShape:
         self.missing_image_frames = 0 if image_valid else self.missing_image_frames + 1
         # A briefly missing independent observation is common between detector frames.
         # Confirm release by positive separation of this pair, even when other fingers bend.
-        apart = (gap > 1.20) | ((gap > .78) & (self.missing_image_frames >= 6))
+        # MANO may keep a nonzero gap even during an RGB-D-confirmed contact.
+        # A missing auxiliary frame is not a release: test a change from that
+        # observed contact instead of reapplying an unrelated absolute cutoff.
+        contact_gap = np.nan_to_num(self.tip_gap_at_contact, nan=0.)
+        apart = ((gap > np.maximum(1.20, contact_gap+.35)) |
+                 ((gap > np.maximum(.78, contact_gap+.35)) &
+                  (self.missing_image_frames >= 6))) & (self.surface_memory == 0)
         if image_valid:
             size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
             image_gap = np.linalg.norm(xy[[8,12,16]]-xy[4],axis=1)/size
@@ -376,6 +450,17 @@ class HandShape:
                 surface = unique & (gap < 1.35) & (dz < .016)
                 world = np.asarray(observation.get("independent_tip_gaps"), dtype=float)
                 if world.shape == (3,) and np.isfinite(world).all() and np.all(world >= 0.):
+                    # The RGB landmark patches are on the visible skins, not
+                    # the same point between two touching pads. A tilted pad
+                    # can put those surfaces more than 16 mm apart in depth.
+                    # Admit that bounded thickness only when both skeletons
+                    # identify the same isolated pair at a tight image overlap.
+                    other_world = np.array([np.min(np.delete(world, i)) for i in range(3)])
+                    pad_overlap = (unique & (image_gap < .12) & (gap < .95)
+                                   & (gap+.28 < other) & (world < .60)
+                                   & (world+.25 < other_world)
+                                   & (dz < min(.030, .40*self.width)))
+                    surface |= pad_overlap
                     # Independent 3-D digit identity plus aligned sensor depth can
                     # resolve a pinch that monocular MANO misses at a pitched wrist.
                     close_in_both_models = (gap < .32) & (world < .25) & (image_gap < .22)
@@ -407,6 +492,10 @@ class HandShape:
         tight &= ~covered
         surface &= ~covered
         apart |= covered
+        self.tip_gap_at_contact[surface] = gap[surface]
+        self.separated_votes[surface] = 0
+        self.separation_frames[surface] = 0
+        apart[surface] = False
         self.depth_pair_votes[covered] = 0
         self.separated_votes[covered] = np.minimum(3, self.separated_votes[covered] + 1)
         self.separated_age[covered] = 0
@@ -418,14 +507,21 @@ class HandShape:
             tight &= depth_pair | (surface & (gap < .32))
         tight |= depth_pair
         self.surface_memory = np.where(surface, 7, np.maximum(0, self.surface_memory-1))
-        tight |= (self.surface_memory > 0) & (gap < 1.35) & ~apart
+        tight |= (self.surface_memory > 0) & ~apart
         self.tip_evidence_frames = np.where(tight, np.minimum(self.tip_evidence_frames + 1, 3), 0)
         was = self.observed_tip.copy()
         self.separation_frames = np.where(apart, self.separation_frames + 1, 0)
         open_pair = np.linalg.norm(candidate[[8,12,16]] - self.reference[[8,12,16]], axis=1) < .10*self.width
         open_pair &= np.linalg.norm(candidate[4] - self.reference[4]) < .10*self.width
         lost = self.separated_tip | (self.separation_frames >= 3) | (apart & open_pair & (gap > 1.22))
-        self.observed_tip = ((was & ~lost) | (self.tip_evidence_frames >= 2)) & ~lost
+        if image_valid:
+            lost |= apart & ((gap > 1.) | (image_gap > .65))
+            if surface.any():
+                lost |= (~surface & (gap > np.min(gap[surface])+.35)
+                         & (image_gap > np.min(image_gap[surface])+.12))
+        self.observed_tip = ((was & ~lost) | (self.tip_evidence_frames >= 2) | surface) & ~lost
+        self.tip_gap_at_contact[lost] = np.nan
+        self.current_tip_evidence = surface | (was & ~self.observed_tip)
         # Give the independently confirmed pair enough samples to pass the
         # two-frame articulation gate on release as well as on approach.
         self.release_frames = np.where(was & ~self.observed_tip, 8, np.maximum(0, self.release_frames - 1))
@@ -505,12 +601,15 @@ class HandShape:
         self.separated_age.fill(99)
         self.separation_frames.fill(0)
         self.observed_tip.fill(False)
+        self.current_tip_evidence.fill(False)
+        self.tip_gap_at_contact.fill(np.nan)
         self.hidden_partners.fill(False)
         self.edge_release.fill(0)
         self.clear_views = 0
         self.steady_frames = 0
 
     def update(self, points, observation, wrist_rotation=None):
+        self.current_tip_evidence.fill(False)
         candidate, to_reference = self.register(points)
         displacement = candidate[CHAINS[:,1:]]-self.held[CHAINS[:,1:]]
         movement = np.linalg.norm(displacement, axis=2)
@@ -536,6 +635,29 @@ class HandShape:
             # identity order obscured or no independent signature at calibration.
             whole_fist = bool(image_valid and signatures is not None and
                               np.all(signatures[:, :3, 0] < .70) and np.all(signatures[:, :3, 1] < 1.10))
+            # All three deeply shortened chains are direct fist evidence.
+            # Requiring every auxiliary digit to be visible left a confirmed
+            # open pose latched for seconds after MANO had already seen a fist.
+            lengths = self.lengths[:3].sum(axis=1)
+            reach = np.linalg.norm(candidate[HUMAN[:3, 3]]-candidate[HUMAN[:3, 0]], axis=1)/lengths
+            palm_size = np.linalg.norm(self.reference[PALM[1:]]-self.reference[0], axis=1).mean()
+            tip_radius = np.linalg.norm(candidate[HUMAN[:3, 3]]-candidate[0], axis=1)/palm_size
+            auxiliary_open = bool(image_valid and signatures is not None and
+                                  np.all(signatures[1, :3, 0] > .90) and
+                                  np.all(signatures[1, :3, 1] > 1.65))
+            held_reach = np.linalg.norm(self.held[HUMAN[:3, 3]]-self.held[HUMAN[:3, 0]], axis=1)/lengths
+            primary_fist = (float(observation.get("confidence", 0.)) >= .65 and
+                            np.count_nonzero(held_reach > .90) >= 2 and
+                            np.all(reach < .75) and np.all(tip_radius < 1.35) and not auxiliary_open)
+            auxiliary_fist = bool(image_valid and signatures is not None and
+                                  np.all(signatures[1, :3, 0] < .75) and
+                                  np.all(signatures[1, :3, 1] < 1.35))
+            primary_reopen = (float(observation.get("confidence", 0.)) >= .65 and
+                              np.count_nonzero(held_reach < .85) >= 2 and
+                              np.all(reach > .93) and not auxiliary_fist)
+            if primary_fist or primary_reopen:
+                supported[:4] = True
+                whole_fist |= primary_fist
             thumb_evidence = self.thumb_motion_support(signatures if image_valid else None, wrist_rotation)
             supported[3] |= thumb_evidence and (image_valid or float(observation.get("confidence", 0.)) >= .65)
             if image_valid and signatures is not None and self.open_signatures is not None:
@@ -573,8 +695,10 @@ class HandShape:
             # The stream may supply fresh, confidence-gated MANO points while
             # the independent detector misses a frame. With no current hand
             # observation at all, keep the accepted pose through the gap.
+            articulation_supported = supported.copy()
             if image_valid or float(observation.get("confidence", 0.)) >= .35:
-                supported |= self.opposition_support(candidate, observation)
+                contact_observation = self.contact_observation(points, wrist_rotation, observation)
+                supported |= self.opposition_support(candidate, contact_observation)
             else:
                 self.tip_evidence_frames.fill(0)
                 self.release_frames.fill(0)
@@ -582,9 +706,22 @@ class HandShape:
             if self.edge_on:
                 if whole_fist and not self.observed_tip.any():
                     self.hidden_partners.fill(False)
-                changed[:4] &= ~self.held_digits
+                changed[:4] &= ~self.held_digits | articulation_supported[:4]
+            # A fast palm turn can deform both monocular fits while the hand
+            # remains closed. Keep its already accepted fist through that
+            # change of view. Opening a digit or observing a real pad contact
+            # still permits simultaneous finger articulation during the turn.
+            if (np.all(held_reach < .80) and np.all(reach < .80)
+                    and not self.observed_tip.any() and len(self.free_observations) >= 2):
+                rotation = np.asarray(wrist_rotation).reshape(3, 3)
+                turning = any(np.trace(rotation.T @ r) < 1+2*np.cos(np.deg2rad(8.))
+                              for r, _ in self.free_observations)
+                if turning:
+                    changed[:3] = False
+                    changed[3] &= thumb_evidence
             agreement = np.sum(displacement*self.pending_displacement,axis=(1,2))
-            confirmed = changed & self.pending & (agreement > 0)
+            paired = np.r_[self.current_tip_evidence, self.current_tip_evidence.any(), False]
+            confirmed = changed & ((self.pending & (agreement > 0)) | paired)
             self.pending = changed
             self.pending_displacement = displacement
             changed = confirmed

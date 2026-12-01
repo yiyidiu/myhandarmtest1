@@ -24,6 +24,69 @@ class HandIsolation(unittest.TestCase):
         self.open = human_hand()
         self.position = np.array([0., 0., .65])
 
+    def test_confident_complete_fist_and_reopen_without_auxiliary_frame(self):
+        from test_fingertip_graph import folded_fist
+        from test_wrist_hand import long_hand
+        shape = HandShape(self.open, image_observation(self.open, PALM_TO_CAMERA, self.position), PALM_TO_CAMERA)
+        obs = dict(image_landmarks_px=None, confidence=.95)
+        fist = folded_fist()
+        for pose in (fist, self.open, fist):
+            for _ in range(2):
+                accepted = shape.update(pose, obs, PALM_TO_CAMERA)
+            np.testing.assert_allclose(accepted[HUMAN[:3]], pose[HUMAN[:3]], atol=1e-8)
+        # With no valid primary observation, disappearance must still hold.
+        np.testing.assert_allclose(shape.update(self.open, {'image_landmarks_px':None}, PALM_TO_CAMERA), accepted)
+        # Straighten the fingers while their MCPs still point toward the palm.
+        # Reopening does not require returning to the exact C-calibration pose.
+        extended = self.open.copy()
+        for f in range(3):
+            extended[HUMAN[f]] = long_hand(f, [1.,0.,0.])[HUMAN[f]]
+        for _ in range(2):
+            accepted = shape.update(extended, obs, PALM_TO_CAMERA)
+        np.testing.assert_allclose(accepted[HUMAN[:3]], extended[HUMAN[:3]], atol=1e-8)
+
+    def test_side_contact_identity_uses_resolvable_primary_projection(self):
+        from perception_hamer.src.finger_observation import normalized_thumb_tip_gaps
+        shape = HandShape(self.open)
+        middle = human_hand([0,.85,0,0], pinch=1)
+        rotation = matrices(Rotation.from_euler('y', 70, degrees=True)) @ PALM_TO_CAMERA
+        xy = (middle @ rotation.T)[:, :2]*1000+[320,240]
+        order = np.arange(21)
+        order[np.r_[6:9,10:13]] = np.r_[10:13,6:9]
+        gaps = normalized_thumb_tip_gaps(middle)[[1,0,2]]
+        obs = dict(image_landmarks_px=xy[order], surface_depths_m=np.full(21,.8), independent_tip_gaps=gaps)
+        corrected = shape.contact_observation(middle, rotation, obs)
+        np.testing.assert_allclose(corrected['image_landmarks_px'][12], xy[12])
+        shape.edge_on = True
+        shape.opposition_support(middle, corrected)
+        np.testing.assert_array_equal(shape.observed_tip, [False, True, False])
+
+    def test_fist_survives_view_deformation_but_can_open_a_digit_while_turning(self):
+        from test_fingertip_graph import folded_fist
+        from test_wrist_hand import long_hand
+        from perception_hamer.src.finger_observation import finger_shape_signature
+        def observe(hand, rotation):
+            obs = image_observation(hand, rotation, self.position)
+            obs.update(confidence=.95, shape_signatures=np.repeat(finger_shape_signature(hand)[None],2,axis=0))
+            return obs
+        face = PALM_TO_CAMERA
+        shape = HandShape(self.open, observe(self.open, face), face)
+        closed = folded_fist()
+        for _ in range(3):
+            accepted = shape.update(closed, observe(closed, face), face)
+        wrong = closed.copy()
+        wrong[HUMAN[0]] = long_hand(0, [.4,1.8,1.5])[HUMAN[0]]
+        for angle in (15,30,45,60):
+            rot = matrices(Rotation.from_euler('y',angle,degrees=True)) @ face
+            np.testing.assert_allclose(shape.update(wrong, observe(wrong,rot),rot)[HUMAN[:3]],
+                                       accepted[HUMAN[:3]], atol=1e-8)
+        extended = closed.copy()
+        extended[HUMAN[0]] = self.open[HUMAN[0]]
+        for angle in (75,90):
+            rot = matrices(Rotation.from_euler('y',angle,degrees=True)) @ face
+            out = shape.update(extended, observe(extended,rot),rot)
+        np.testing.assert_allclose(out[HUMAN[:3]], extended[HUMAN[:3]], atol=1e-8)
+
     def test_edge_on_identity_requires_visible_pair_evidence_and_release(self):
         from perception_hamer.src.finger_observation import normalized_thumb_tip_gaps
         face = PALM_TO_CAMERA

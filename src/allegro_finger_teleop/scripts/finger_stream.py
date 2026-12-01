@@ -188,10 +188,10 @@ class FingerStream:
                 goal = self.object_pinch.approach(goal, previous, self.retargeter.contacts, dt)
                 goal = self.object_pinch.apply(goal, measured, shape, self.retargeter.contacts, sim_time)
             if self.shape.edge_on and self.shape.hidden_partners.any():
-                held = np.repeat(self.shape.held_digits, 4)
-                goal[held] = previous[held]
-                self.goal_velocity.reshape(-1)[held] = 0.
-                reasons.append("侧视下捏合手指身份不清，保持待确认指位")
+                # HandShape already holds unobserved human joints. Continue
+                # reaching their last accepted target instead of stranding a
+                # partially executed robot trajectory when a knuckle is hidden.
+                reasons.append("侧视下部分指位待确认，继续跟随已确认手形")
             averaged = goal
             if self.shape.image_required:
                 averaged = self.filter_finger_goals(goal, previous, prior_goal, dt,

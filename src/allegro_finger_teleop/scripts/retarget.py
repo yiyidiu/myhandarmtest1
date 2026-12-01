@@ -25,6 +25,8 @@ PINCH_VECTOR_WEIGHT = .65
 PAD_CLEARANCE_WEIGHT = 8.0
 TEMPORAL_WEIGHT_M_PER_RAD = .008
 OPEN_WEIGHT_M_PER_RAD = .005
+CLOSURE_DISTANCE_WEIGHT = 4.0
+THUMB_REST_WEIGHT = 12.0
 CONTACT_CHANGE_TIME_S = .85
 CONTACT_CHANGE_CLEARANCE_M = .021
 
@@ -198,6 +200,7 @@ class Retargeter:
         self.last_hand_q = self.open_q.copy()
         self.power_grasp = False
         self.observed_sweep = 0.0
+        self.thumb_rest_site = None
         skeleton, robot_dirs, _, _ = model.kinematics(self.open_q)
         self.robot_open = skeleton[:, 4]
         self.wrist_open = self.robot_open + model.tcp
@@ -210,6 +213,8 @@ class Retargeter:
         robot_lengths[3] = (np.linalg.norm(skeleton[3, 2] - skeleton[3, 0])
                             + np.linalg.norm(np.diff(skeleton[3, 2:], axis=0), axis=1).sum())
         self.scale = robot_lengths / human_lengths
+        self.open_reach = np.linalg.norm(self.robot_open[:3]-skeleton[:3, 1], axis=1)
+        self.human_open_reach = np.linalg.norm(reference[HUMAN[:3, 3]]-reference[HUMAN[:3, 0]], axis=1)
         if not (0.025 < self.width < 0.13 and np.all((self.scale > 0.5) & (self.scale < 4.5))):
             raise ValueError("implausible size of the open-hand reference")
         self.align_dirs = direction_alignment(directions, robot_dirs)
@@ -560,6 +565,43 @@ class Retargeter:
                 posture_weight = 1. - np.max(pinch)**2
                 mid_weight *= posture_weight
                 mid_pair_weight *= posture_weight
+        # Equal joint angles do not give equal closure with different phalanx
+        # lengths. Preserve the measured shortening of each finger as well as
+        # its directions, without imposing a preset fist or moving other digits.
+        reach_goal = self.open_reach + self.scale[:3]*(
+            np.linalg.norm(local[HUMAN[:3, 3]]-local[HUMAN[:3, 0]], axis=1)-self.human_open_reach)
+        reach_weight = CLOSURE_DISTANCE_WEIGHT*(1-pinch)
+        thumb_rest = None
+        if self.power_grasp and not self.contacts:
+            distances = np.linalg.norm(local[HUMAN[:3, 1:3]]-local[4], axis=2)
+            f, s = np.unravel_index(np.argmin(distances), distances.shape)
+            site = s+1
+            if self.thumb_rest_site is not None:
+                old_f, old_site = self.thumb_rest_site
+                if distances[old_f, old_site-1] < distances[f, s]+.12*self.width:
+                    f, site = old_f, old_site
+            distance = distances[f, site-1]
+            fixed_thumb_gap = np.linalg.norm(local[HUMAN[f, site]]-self.human_open[3])
+            if distance < .55*self.width and fixed_thumb_gap-distance > .09*self.width:
+                amount = np.clip((.55-distance/self.width)/.30, 0., 1.)
+                rest_weight = THUMB_REST_WEIGHT*amount*amount*(3.-2.*amount)
+                feedback = previous if measured is None else measured
+                actual = model.kinematics(feedback)[0]
+                closure_error = (np.linalg.norm(actual[f, 4]-actual[f, 1])-reach_goal[f])/self.open_reach[f]
+                # Let the long finger reach its curl before resting the thumb
+                # across it. Using the commanded knuckle alone can put the
+                # thumb in the still-moving finger's path and jam both digits.
+                rest_weight *= np.clip((.12-closure_error)/.08, 0., 1.)
+                # Follow the already commanded knuckle. This objective moves
+                # the thumb; it must not reopen the curled finger to meet it.
+                rest_anchor = model.kinematics(previous)[0][f, site+1]
+                rest_radius = model.pad_radii[3]+model.knuckle_radii[f, site]+.001
+                thumb_rest = (rest_anchor, rest_radius, rest_weight)
+                self.thumb_rest_site = (f, site)
+            else:
+                self.thumb_rest_site = None
+        else:
+            self.thumb_rest_site = None
         cached_q = cached_residual = cached_jac = None
 
         def evaluate(q):
@@ -575,6 +617,15 @@ class Retargeter:
                 columns = slice(4*finger, 4*finger + 4)
                 jac[finger, :, columns] = tip_jac[finger]
                 dir_full[finger, :, :, columns] = dir_jac[finger]
+            reach_vector = tips[:3]-origins[:3, 1]
+            reach_length = np.linalg.norm(reach_vector, axis=1)
+            reach_jac = jac[:3].copy()
+            root_axes = (model.fixed[:3, 0] @ model.axes[:3, 0, :, None])[:, :, 0]
+            for finger in range(3):
+                reach_jac[finger, :, 4*finger] -= np.cross(
+                    root_axes[finger], origins[finger, 1]-origins[finger, 0])
+            reach_jac = np.einsum("ij,ijk->ik",
+                reach_vector/np.maximum(reach_length[:, None], 1e-8), reach_jac)
             diff = tips[:3] - tips[3]
             rel_jac = jac[:3] - jac[3]
             if self.contact_site is not None:
@@ -588,19 +639,27 @@ class Retargeter:
             clearance = pair_dist - pair_contact
             pair_slope = np.einsum("ij,ijk->ik", pairs/np.maximum(pair_dist[:, None], 1e-8), jac[first]-jac[second])
             # All task residuals are in metres; directions and joint regularizers have lever-arm weights.
-            residuals = [tip_weight*(tips-target), dir_weight*(directions-dirs),
+            residuals = [reach_weight*(reach_length-reach_goal),
+                         tip_weight*(tips-target), dir_weight*(directions-dirs),
                          angle_weights*(q[self.angle_indices]-angle_target),
                          distance_weight*(dist-span), vector_weight*(diff-span[:, None]*axis),
                          pair_weights*(pairs-pair_goal), anchor*(q-self.open_q),
                          hold_weight*(q-hold_q),
                          PAD_CLEARANCE_WEIGHT*np.minimum(0, clearance),
                          TEMPORAL_WEIGHT_M_PER_RAD*(q-previous), OPEN_WEIGHT_M_PER_RAD*(q-self.open_q)]
-            jacobians = [tip_weight[:, :, None]*jac, dir_weight[:, :, :, None]*dir_full, angle_jac,
+            jacobians = [reach_weight[:, None]*reach_jac,
+                         tip_weight[:, :, None]*jac, dir_weight[:, :, :, None]*dir_full, angle_jac,
                          distance_weight[:, None]*np.einsum("ij,ijk->ik", normals, rel_jac),
                          vector_weight[:, :, None]*rel_jac,
                          pair_weights[:, :, None]*(jac[first]-jac[second]), anchor_jac,
                          hold_jac,
                          PAD_CLEARANCE_WEIGHT*(clearance < 0)[:, None]*pair_slope, temporal_jac, open_jac]
+            if thumb_rest is not None:
+                rest_anchor, rest_radius, rest_weight = thumb_rest
+                ray = tips[3]-rest_anchor
+                length = max(np.linalg.norm(ray), 1e-8)
+                residuals.append(np.array([rest_weight*(length-rest_radius)]))
+                jacobians.append(rest_weight*(ray @ jac[3]/length)[None, :])
             if observed_tip is not None and across_weight > 0.:
                 residuals.append(np.atleast_1d(across_weight*((tips[3]-self.robot_open[3])@self.robot_across-across_goal)))
                 jacobians.append(across_weight*(self.robot_across @ jac[3])[None, :])
