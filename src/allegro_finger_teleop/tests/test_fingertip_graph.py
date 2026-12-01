@@ -252,6 +252,23 @@ class FingertipGraphTest(unittest.TestCase):
         mapping.contacts = mapping.choose_contacts(fist@mapping.basis, gaps, .05)
         self.assertEqual(mapping.gesture, "power_grasp")
 
+    def test_extending_middle_from_fist_preserves_the_other_curled_digits(self):
+        hand = folded_fist()
+        hand[HUMAN[1]] = self.open[HUMAN[1]]
+        # The thumb lies over the curled index, with a visible distal gap.
+        # Extending the middle finger must not pull the index into a pinch.
+        aim_finger(hand, HUMAN[3], hand[8] + [.018, 0., 0.])
+        mapping = Retargeter(self.model, OPEN, self.open)
+        mapping.targets(folded_fist(), .05)
+        for _ in range(5):
+            mapping.targets(hand, .05)
+        self.assertFalse(mapping.contacts)
+        # A genuinely closed distal pair still controls a precision pinch.
+        aim_finger(hand, HUMAN[3], hand[8] + [.002, 0., 0.])
+        for _ in range(5):
+            mapping.targets(hand, .05)
+        self.assertEqual(mapping.contacts, ((0, 3),))
+
     def test_close_tips_at_neutral_have_finite_scale(self):
         close = self.open.copy()
         close[8] = close[12]

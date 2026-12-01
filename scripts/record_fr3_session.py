@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+STOP_FREE_BYTES = 302 * 1024**3
 
 
 def stop(process):
@@ -58,7 +60,7 @@ def inspect_recording(directory, result):
         'simulation_clock': clock.get('sim_clock_messages', 0),
         'camera_timeline': clock.get('camera_rows', 0),
     }
-    if result['mode'] == 'live':
+    if result['mode'] == 'live' and result.get('record_rgbd', True):
         streams = set()
         if rgbd.is_file():
             try:
@@ -88,12 +90,17 @@ def main():
     mode, *launch = sys.argv[1:]
     parent = Path(os.environ.get('FR3_RECORDING_ROOT', Path.home() / 'handarm/results/fr3-teleop-recordings')).expanduser().resolve()
     parent.mkdir(exist_ok=True, parents=True)
+    if shutil.disk_usage(parent).free < STOP_FREE_BYTES:
+        raise RuntimeError('录制未启动：可用空间低于 302 GiB，需为你保留至少 300 GiB。')
     directory = Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S-'), dir=parent))
     print('本次录制目录', directory, flush=True)
     env = os.environ.copy()
     env['FR3_RECORDING_DIRECTORY'] = str(directory)
     env['TELEOP_ROBOT_FEEDBACK_FILE'] = str(directory / 'robot_feedback.json')
-    if mode == 'live':
+    record_rgbd = mode == 'live' and env.get('FR3_RECORD_RGBD') == 'true'
+    env.pop('TELEOP_RGBD_RECORDING_FILE', None)
+    env.pop('TELEOP_WRIST_DIAGNOSTICS_DIRECTORY', None)
+    if record_rgbd:
         env['TELEOP_RGBD_RECORDING_FILE'] = str(directory / 'rgbd.db3')
         env['TELEOP_WRIST_DIAGNOSTICS_DIRECTORY'] = str(directory / 'perception')
     affinity = ['taskset', '-c', env['FR3_VISION_CPUS']] if env.get('FR3_VISION_CPUS') else []
@@ -104,6 +111,7 @@ def main():
         'mode': mode, 'wrist': env.get('FR3_WRIST_OBSERVATION', 'baseline'),
         'control_point': env.get('FR3_CONTROL_POINT', 'wrist'), 'scene': Path(env['FR3_WORLD']).name,
         'code': code, 'code_had_uncommitted_changes': changed,
+        'record_rgbd': record_rgbd,
         'started_unix_s': time.time(),
     }
 
@@ -125,6 +133,10 @@ def main():
             clock = subprocess.Popen(affinity + [sys.executable, str(helpers / 'record_ros_clock_and_hand.py'), str(directory)],
                                      env=env, start_new_session=True, stdout=log, stderr=log)
         while robot.poll() is None:
+            if shutil.disk_usage(parent).free < STOP_FREE_BYTES:
+                result['stopped_for_disk_reserve'] = True
+                print('已达到磁盘预留线，正在结束运行并保存视频。', flush=True)
+                break
             if clock.poll() is not None:
                 raise RuntimeError('时钟记录提前结束，详见 ' + str(directory / 'clock.log'))
             if screen.poll() is not None:

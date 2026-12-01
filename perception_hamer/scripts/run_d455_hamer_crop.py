@@ -548,6 +548,7 @@ class AsyncMediaPipeDetection:
         self._condition = threading.Condition()
         self._frame = None
         self._frame_number = None
+        self._pair_inference_frames = False
         self._frame_results = deque(maxlen=12)
         self._input_version = 0
         self._consumed_version = 0
@@ -574,11 +575,18 @@ class AsyncMediaPipeDetection:
         )
         self._thread.start()
 
-    def submit(self, rgb: np.ndarray, frame_number=None) -> int:
+    def submit(self, rgb: np.ndarray, frame_number=None, *, inference_frame=False) -> int:
         frame = np.asarray(rgb)
         if frame.ndim != 3 or frame.shape[2] != 3 or frame.dtype != np.uint8:
             raise ValueError("MediaPipe input must be uint8 RGB")
         with self._condition:
+            # Once finger control starts, both estimators must consume the
+            # exposure selected by HaMeR. A newer preview frame used to replace
+            # that pending exposure, silently discarding its finger witness.
+            if inference_frame:
+                self._pair_inference_frames = True
+            elif self._pair_inference_frames:
+                return self._input_version
             # RealSense-backed arrays must not be read after their next SDK
             # frame replaces the underlying buffer.
             self._frame = np.ascontiguousarray(frame).copy()
@@ -587,10 +595,16 @@ class AsyncMediaPipeDetection:
             self._condition.notify_all()
             return self._input_version
 
-    def detection_for_frame(self, frame_number):
+    def detection_for_frame(self, frame_number, timeout_s=0.):
+        deadline = time.monotonic() + max(0., timeout_s)
         with self._condition:
-            return next((result for number, result in reversed(self._frame_results)
-                         if number == frame_number), None)
+            while True:
+                result = next((result for number, result in reversed(self._frame_results)
+                               if number == frame_number), None)
+                remaining = deadline - time.monotonic()
+                if result is not None or remaining <= 0. or self._stopping:
+                    return result
+                self._condition.wait(remaining)
 
     def latest_after(self, previous_version: int) -> tuple:
         with self._condition:
@@ -647,6 +661,7 @@ class AsyncMediaPipeDetection:
                 self._result_version = version
                 self._result_monotonic = result_monotonic
                 self._presence.observe(result, result_monotonic)
+                self._condition.notify_all()
 
     def close(self) -> None:
         with self._condition:
@@ -2219,6 +2234,9 @@ def main() -> int:
             if packet is None:
                 break
             sample_loop_started_monotonic = time.monotonic()
+            if args.finger_landmarks and async_detector is not None:
+                async_detector.submit(packet.frame.rgb, packet.frame.color_frame_number,
+                                      inference_frame=True)
             capture_monotonic_s = (
                 float(packet.frame.host_monotonic_ns_alignment_completed)
                 / 1.0e9
@@ -2761,7 +2779,8 @@ def main() -> int:
                         except (KeyError, TypeError, ValueError):
                             pass
                     if args.finger_landmarks and async_detector is not None:
-                        witness = async_detector.detection_for_frame(packet.frame.color_frame_number)
+                        witness = async_detector.detection_for_frame(packet.frame.color_frame_number,
+                                                                     timeout_s=.020)
                         matched = (witness and witness.get("valid")
                                    and witness.get("is_right") == bool(result.is_right)
                                    and witness.get("active_hand_generation") == active_hand_generation)

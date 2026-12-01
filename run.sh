@@ -17,6 +17,7 @@ for option in "$@"; do
     --headless) gui=false ;;
     --fingers-only) follow=false ;;
     --record) record=true ;;
+    --record-rgbd) record=true; export FR3_RECORD_RGBD=true ;;
     --no-recording) record=false ;;
     --qb0) export FR3_WRIST_OBSERVATION=qb0 ;;
     --grasp-scene) scene=ground_grasp ;;
@@ -25,9 +26,10 @@ for option in "$@"; do
     --empty-scene) scene=motion_only ;;
     --impedance-grasp) scene=allegro_impedance ;;
     -h|--help)
-      echo './run.sh [--prepare] [--record|--no-recording] [--qb0] [--impedance-grasp|--grasp-scene|--pouring-scene|--stacking-scene|--empty-scene] [--replay] [--headless] [--fingers-only]'
+      echo './run.sh [--prepare] [--record|--record-rgbd|--no-recording] [--qb0] [--impedance-grasp|--grasp-scene|--pouring-scene|--stacking-scene|--empty-scene] [--replay] [--headless] [--fingers-only]'
       echo '默认场景仅有 FR3 与 Allegro 左手。实时启动默认录制。张开左手，在相机提示就绪后按 C。--qb0 选择腕环中心深度补偿。'
       echo '--prepare 准备本机运行环境和模型，完成后退出。--prepare --replay 只准备仿真和回放。'
+      echo '--record 保存屏幕视频和控制记录；--record-rgbd 额外保存完整彩色、深度原始帧，用于专项诊断。'
       echo '--impedance-grasp 使用单线轴和手指关节阻抗。与 --replay 搭配可观看合成的抓起、放回演示，无需 D455。'
       exit 0 ;;
     *) echo "无法识别参数 $option" >&2; exit 2 ;;

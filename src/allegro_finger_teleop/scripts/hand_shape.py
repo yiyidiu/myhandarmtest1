@@ -279,7 +279,7 @@ class HandShape:
         unverified = self.hidden_partners & ~self.observed_tip
         return np.r_[unverified, unverified.any() and not self.observed_tip.any()]
 
-    def edge_opposition(self, gap, xy, observation):
+    def edge_opposition(self, gap, xy, observation, covered=None):
         """Retain hidden pairs, or acquire a separately visible RGB-D tip pair."""
         close = gap < .67
         witness = np.zeros(3, dtype=bool)
@@ -288,6 +288,8 @@ class HandShape:
             image_gap = np.linalg.norm(xy[[8, 12, 16]] - xy[4], axis=1) / size
             close |= image_gap < .32
             apart = (image_gap > .46) & (gap > .70)
+            if covered is not None:
+                apart |= covered
             self.edge_release = np.where(apart, np.minimum(self.edge_release + 1, 2), 0)
             # Overlapping knuckles do not imply overlapping fingertips. Require
             # the same unique pair in the image and MANO, with aligned surface
@@ -304,6 +306,8 @@ class HandShape:
                 if world.shape == (3,) and np.isfinite(world).all():
                     other_world = np.array([np.min(np.delete(world, i)) for i in range(3)])
                     witness &= world + .15 < other_world
+            if covered is not None:
+                witness &= ~covered
         else:
             self.edge_release[close] = 0
         self.hidden_partners |= close & ~self.observed_tip
@@ -327,8 +331,19 @@ class HandShape:
         """Use digit identity in 3-D and, when visible, independent image convergence."""
         xy = np.asarray(observation.get("image_landmarks_px"), dtype=float)
         gap = np.linalg.norm(candidate[[8, 12, 16]] - candidate[4], axis=1) / self.width
+        covered = np.zeros(3, dtype=bool)
+        if xy.shape == (21, 2) and np.isfinite(xy).all():
+            size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
+            image_gap = np.linalg.norm(xy[[8, 12, 16]]-xy[4], axis=1)/size
+            knuckles = np.linalg.norm(xy[CHAINS[:3, 1:3]]-xy[4], axis=2).min(axis=1)/size
+            reach = np.linalg.norm(candidate[[8, 12, 16]]-candidate[[5, 9, 13]], axis=1)/self.lengths[:3].sum(axis=1)
+            # A thumb laid across a bent finger touches its knuckles. Image
+            # proximity to that finger must not manufacture a tip-to-tip grasp,
+            # especially when a different finger is extended from a fist.
+            covered = ((knuckles < .25) & (image_gap > knuckles - .02)
+                       & (reach < .85) & (gap > .25))
         if self.edge_on:
-            return self.edge_opposition(gap, xy, observation)
+            return self.edge_opposition(gap, xy, observation, covered)
         other = np.array([np.min(np.delete(gap, i)) for i in range(3)])
         # A well-separated, small 3-D gap can be observed even when the image
         # witness is momentarily absent. Never decide from a 2-D overlap alone.
@@ -375,6 +390,7 @@ class HandShape:
                         nearest = np.min(image_gap[next_pad])
                         separated |= (~next_pad & (image_gap > nearest + .12) &
                                       (image_gap > .26) & (gap > .43) & (world > .34))
+                    witness &= ~covered
                     self.separated_votes[witness] = 0
                     self.separated_votes[separated] = np.minimum(3, self.separated_votes[separated] + 1)
                     self.separated_age[separated] = 0
@@ -388,6 +404,12 @@ class HandShape:
         reach = np.linalg.norm(long_chains[:, -1] - long_chains[:, 0], axis=1) / self.lengths[:3].sum(axis=1)
         if np.all(reach < .65):
             apart |= (gap > .52) & ~surface
+        tight &= ~covered
+        surface &= ~covered
+        apart |= covered
+        self.depth_pair_votes[covered] = 0
+        self.separated_votes[covered] = np.minimum(3, self.separated_votes[covered] + 1)
+        self.separated_age[covered] = 0
         depth_pair = (self.depth_pair_votes >= 2) & (self.depth_pair_age <= 5)
         apart &= ~depth_pair
         if depth_pair.any():

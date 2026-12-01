@@ -264,7 +264,9 @@ class Retargeter:
         curls = np.maximum(curls, 0).sum(axis=1)
         # Three long fingers closing together is the power-grasp pattern. A thumb
         # resting across their knuckles must not pull a single finger into opposition.
-        self.power_grasp = bool(curls.min() > 2.25 or (curls.min() > .65 and np.ptp(curls) < .45))
+        partial_fist = self.power_grasp and np.count_nonzero(curls > .65) >= 2 and curls.min() < .65
+        self.power_grasp = bool(partial_fist or curls.min() > 2.25 or
+                                (curls.min() > .65 and np.ptp(curls) < .45))
         held_thumb = np.linalg.norm(local[HUMAN[:3]] - self.human_open[3], axis=2)
         approach = held_thumb-distance
         entry = self.width*np.array([.32, .32, .32, .58])
@@ -293,6 +295,11 @@ class Retargeter:
         self.established_tip = (self.established_tip & was_tip) | clustered
         if self.power_grasp:
             retained &= self.established_tip
+        if partial_fist:
+            # Extending one digit from a fist does not turn the thumb resting
+            # across the remaining knuckles into a precision pinch. An actual
+            # tight distal pair can still override the partial-fist posture.
+            retained &= tip_gap < .24*self.width
         new_tip = clustered & ~was_tip
         if dt is not None:
             self.join_time = np.where(new_tip, self.join_time + min(dt, .06), 0.)
@@ -308,7 +315,7 @@ class Retargeter:
             # pinch. A single distal pad clearly nearer than every knuckle is
             # still an observed fingertip contact.
             i = int(np.argmin(tip_gap))
-            if (clustered[i] and tip_gap[i] < .24*self.width
+            if (clustered[i] and (not partial_fist or new_tip[i]) and tip_gap[i] < .24*self.width
                     and tip_gap[i]+.045*self.width < distance[:, :3].min()):
                 self.power_grasp = False
                 return ((i, 3),)

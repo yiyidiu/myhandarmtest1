@@ -2,6 +2,7 @@
 
 import unittest
 import time
+import threading
 
 import numpy as np
 
@@ -81,6 +82,35 @@ class FingerObservationTest(unittest.TestCase):
         self.assertTrue(result.valid)
         np.testing.assert_allclose(result.flexion, np.zeros(5), atol=1.0e-12)
         self.assertAlmostEqual(result.confidence, 0.54)
+
+    def test_new_preview_cannot_replace_the_selected_finger_exposure(self):
+        from perception_hamer.scripts.run_d455_hamer_crop import AsyncMediaPipeDetection
+
+        entered, release = threading.Event(), threading.Event()
+
+        class Sidecar:
+            def detect(self, rgb):
+                value = int(rgb[0, 0, 0])
+                if value == 21:
+                    entered.set()
+                    release.wait(2.)
+                return dict(valid=True, bbox=[0, 0, 8, 8], is_right=False,
+                            confidence=.9, exposure_value=value)
+
+        worker = AsyncMediaPipeDetection(Sidecar(), fixed_left_hand=True)
+        try:
+            worker.submit(np.full((12, 12, 3), 21, dtype=np.uint8), 21)
+            self.assertTrue(entered.wait(2.))
+            worker.submit(np.full((12, 12, 3), 22, dtype=np.uint8), 22, inference_frame=True)
+            worker.submit(np.full((12, 12, 3), 23, dtype=np.uint8), 23)
+            release.set()
+            paired = worker.detection_for_frame(22, timeout_s=2.)
+            self.assertIsNotNone(paired)
+            self.assertEqual(paired["exposure_value"], 22)
+            self.assertIsNone(worker.detection_for_frame(23))
+        finally:
+            release.set()
+            worker.close()
 
     def test_flexion_is_rigid_transform_and_scale_invariant(self):
         points = open_hand()

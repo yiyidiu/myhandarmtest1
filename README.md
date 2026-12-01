@@ -25,7 +25,7 @@ cd fr3-allegro-teleop
 ./run.sh --record
 ```
 
-相机预览中显示 **C = SET ZERO** 后，把自然张开的左手和腕部完整放入画面，点击相机窗口，按一次 **C**，保持到 **GAZEBO CONTROL: ENABLED**。按 **Q** 或在终端按一次 **Ctrl+C** 结束，等到打印录制结果。每次录制独立保存到 `~/handarm/results/fr3-teleop-recordings/`，包含 `screen.mp4`、`robot.bag`、实时采集的 `rgbd.db3`、感知与时钟记录。用 `session.json` 的 `recording_complete` 和 `missing` 核对本次是否录全。
+相机预览中显示 **C = SET ZERO** 后，把自然张开的左手和腕部完整放入画面，点击相机窗口，按一次 **C**，保持到 **GAZEBO CONTROL: ENABLED**。按 **Q** 或在终端按一次 **Ctrl+C** 结束，等到打印录制结果。每次录制独立保存到 `~/handarm/results/fr3-teleop-recordings/`，包含 `screen.mp4`、`robot.bag`、控制与时钟记录。`--record` 不再额外写入全部相机原始帧；需要逐帧视觉诊断时使用 `--record-rgbd`，额外保存 `rgbd.db3` 和感知记录。用 `session.json` 的 `recording_complete` 和 `missing` 核对本次所选内容是否录全。可用磁盘空间低于 302 GiB 时停止并保存，留出退出写入余量，保留至少 300 GiB。
 
 | 需要的操作 | 在工程目录执行 |
 |---|---|
