@@ -56,7 +56,11 @@ class ArticulationWristFilter:
                        np.max(np.abs(pose["finger_flexion"]-flex)) > .065)
         if articulating:
             self.active_until = now + .32
-        if (now > self.active_until and not self.holding) or now-old <= .10:
+        # This filter is conditional on current finger articulation. A previous
+        # hold must expire with that evidence, otherwise the next slow wrist
+        # movement sticks until it jumps across the 7 mm / 5 degree thresholds.
+        if now > self.active_until or now-old <= .10:
+            self.holding = False
             self.position, self.rotation, self.wrist_patch = p, r, patch
             return
 

@@ -279,15 +279,31 @@ class HandShape:
         unverified = self.hidden_partners & ~self.observed_tip
         return np.r_[unverified, unverified.any() and not self.observed_tip.any()]
 
-    def edge_opposition(self, gap, xy):
-        """Carry a verified pair through occlusion; unlock it on visible separation."""
+    def edge_opposition(self, gap, xy, observation):
+        """Retain hidden pairs, or acquire a separately visible RGB-D tip pair."""
         close = gap < .67
+        witness = np.zeros(3, dtype=bool)
         if xy.shape == (21, 2) and np.isfinite(xy).all():
             size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
             image_gap = np.linalg.norm(xy[[8, 12, 16]] - xy[4], axis=1) / size
             close |= image_gap < .32
             apart = (image_gap > .46) & (gap > .70)
             self.edge_release = np.where(apart, np.minimum(self.edge_release + 1, 2), 0)
+            # Overlapping knuckles do not imply overlapping fingertips. Require
+            # the same unique pair in the image and MANO, with aligned surface
+            # depth, rather than rejecting every new pinch at a side view.
+            other_image = np.array([np.min(np.delete(image_gap, i)) for i in range(3)])
+            other_model = np.array([np.min(np.delete(gap, i)) for i in range(3)])
+            depths = np.asarray(observation.get("surface_depths_m"), dtype=float)
+            if depths.shape == (21,):
+                dz = np.nan_to_num(np.abs(depths[[8, 12, 16]] - depths[4]), nan=np.inf)
+                witness = ((image_gap < .22) & (image_gap + .15 < other_image)
+                           & (gap < .60) & (gap + .20 < other_model)
+                           & np.isfinite(dz) & (dz < .018))
+                world = np.asarray(observation.get("independent_tip_gaps"), dtype=float)
+                if world.shape == (3,) and np.isfinite(world).all():
+                    other_world = np.array([np.min(np.delete(world, i)) for i in range(3)])
+                    witness &= world + .15 < other_world
         else:
             self.edge_release[close] = 0
         self.hidden_partners |= close & ~self.observed_tip
@@ -296,8 +312,12 @@ class HandShape:
         self.release_frames = np.where(just_released, 5, np.maximum(0, self.release_frames - 1))
         self.hidden_partners[released] = False
         self.observed_tip[released] = False
-        # Never carry a speculative join across an unobservable interval.
-        self.tip_evidence_frames.fill(0)
+        # A missing or contradictory witness clears acquisition immediately.
+        self.tip_evidence_frames = np.where(
+            witness, np.minimum(self.tip_evidence_frames + 1, 3), 0)
+        acquired = self.tip_evidence_frames >= 2
+        self.observed_tip |= acquired
+        self.hidden_partners[acquired] = False
         self.surface_memory.fill(0)
         self.depth_pair_votes.fill(0)
         update = self.observed_tip | (self.release_frames > 0)
@@ -308,7 +328,7 @@ class HandShape:
         xy = np.asarray(observation.get("image_landmarks_px"), dtype=float)
         gap = np.linalg.norm(candidate[[8, 12, 16]] - candidate[4], axis=1) / self.width
         if self.edge_on:
-            return self.edge_opposition(gap, xy)
+            return self.edge_opposition(gap, xy, observation)
         other = np.array([np.min(np.delete(gap, i)) for i in range(3)])
         # A well-separated, small 3-D gap can be observed even when the image
         # witness is momentarily absent. Never decide from a 2-D overlap alone.

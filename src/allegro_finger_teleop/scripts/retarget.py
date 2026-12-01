@@ -387,12 +387,17 @@ class Retargeter:
             gaps = np.linalg.norm(feedback[:3,4]-feedback[3,4], axis=1)-self.model.pad_radii[:3]-self.model.pad_radii[3]
             self.pad_contact_seen |= active & (gaps < .0008)
         self.approach_remaining[~active] = 0.
+        if len(self.contacts) <= 1:
+            # A brief overlap while changing fingers is not a sustained multi-
+            # finger grasp. Once one pair is selected, do not keep its pads
+            # artificially separated by the old multi-contact staging timer.
+            self.approach_remaining.fill(0.)
         self.pad_contact_seen &= active
         # A changed group only repositions pads that are still approaching
         # or whose own human contact has moved in the wrist frame. Bystander
         # motion never requests an opening of a stationary, established pair.
         if (feedback is not None and old_contacts and self.contacts != old_contacts
-                and max(len(old_contacts), len(self.contacts)) > 1):
+                and len(self.contacts) > 1):
             relocating = np.maximum(tip_motion[:3], tip_motion[3]) > .08*self.width
             joining = np.array([(f,3) not in old_contacts for f in range(3)])
             self.approach_remaining[active & (joining | relocating | ~self.pad_contact_seen)] = CONTACT_CHANGE_TIME_S

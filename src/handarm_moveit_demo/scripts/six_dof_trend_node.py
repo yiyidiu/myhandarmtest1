@@ -1383,7 +1383,9 @@ class SixDofTrendNode:
                                  sample.frame_id == state["camera_token"] and
                                  abs(int(sample.seq)-int(state["capture_sequence"])) <= 2 and
                                  0. <= (now_ros-sample.stamp).to_sec() < .12)
-        position_reference_hold |= articulation_hold
+        # The input adapter already holds the measured wrist pose during finger
+        # articulation. Keep tracking that fixed target: stopping the robot here
+        # would strand it at any remaining position/orientation error.
         if self.position_hold_publisher is not None:
             self.position_hold_publisher.publish(Bool(data=position_reference_hold))
         valid = state["valid"]
@@ -1393,7 +1395,7 @@ class SixDofTrendNode:
             target_hold_reason if holding_last_target and
             target_hold_reason is not None else state["reason"])
         if position_reference_hold:
-            reason = "STATIONARY_WRIST_DURING_FINGER_MOTION" if articulation_hold else "POSITION_REFERENCE_HOLD_TARGET_LOSS"
+            reason = "POSITION_REFERENCE_HOLD_TARGET_LOSS"
         current_position = None
         current_rotation = None
         position_error = None

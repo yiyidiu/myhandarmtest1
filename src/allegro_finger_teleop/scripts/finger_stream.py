@@ -173,7 +173,11 @@ class FingerStream:
                 raise ValueError("等待同帧腕姿和手指观测")
             shape = self.shape.update(points, observation, packet.get("measured_wrist_rotation_row_major"))
             filtered = self.thumb_filter.update(shape, dt)
-            previous = measured if resuming else self.q
+            # Gazebo effort feedback can overshoot a stop by a few microradians.
+            # Do not seed the smoothing state outside the URDF command bounds:
+            # it would converge from outside and reject every whole-hand frame.
+            previous = (np.clip(measured, self.model.lower, self.model.upper)
+                        if resuming else self.q)
             prior_goal = previous if resuming or self.last_hand_goal is None else self.last_hand_goal
             goal = self.retargeter.step(filtered, prior_goal, dt, measured=measured,
                                         observed_tip=self.shape.observed_tip, separated_tip=self.shape.separated_tip,
@@ -193,7 +197,8 @@ class FingerStream:
                 averaged = self.filter_finger_goals(goal, previous, prior_goal, dt,
                                                     resuming or self.last_hand_goal is None)
             limit = self.model.speed*dt
-            self.q = np.clip(averaged, previous-limit, previous+limit)
+            self.q = np.clip(averaged, np.maximum(self.model.lower, previous-limit),
+                             np.minimum(self.model.upper, previous+limit))
             if self.housing_guard is not None:
                 safe = self.housing_guard.limit_hand(previous, self.q)
                 limited = np.abs(safe - self.q) > 1e-8

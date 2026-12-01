@@ -24,15 +24,17 @@ class HandIsolation(unittest.TestCase):
         self.open = human_hand()
         self.position = np.array([0., 0., .65])
 
-    def test_edge_on_identity_requires_visible_acquisition_and_release(self):
+    def test_edge_on_identity_requires_visible_pair_evidence_and_release(self):
         from perception_hamer.src.finger_observation import normalized_thumb_tip_gaps
         face = PALM_TO_CAMERA
         side = matrices(Rotation.from_euler("y", 89, degrees=True)) @ face
         shape = HandShape(self.open, image_observation(self.open, face, self.position), face)
         retarget = Retargeter(self.model, OPEN, self.open)
-        def observe(mano, image_hand, rotation, count=6):
+        def observe(mano, image_hand, rotation, count=6, with_depth=True):
             for _ in range(count):
                 obs = image_observation(image_hand, rotation, self.position)
+                if not with_depth:
+                    obs.pop("surface_depths_m")
                 obs["independent_tip_gaps"] = normalized_thumb_tip_gaps(image_hand)
                 held = shape.update(mano, obs, rotation)
                 retarget.targets(held, .04, shape.observed_tip, shape.separated_tip, shape.edge_on)
@@ -41,8 +43,11 @@ class HandIsolation(unittest.TestCase):
         self.assertTrue(shape.edge_on)
         self.assertFalse(retarget.contacts)
         self.assertTrue(shape.held_digits[3])
-        observe(index, index, side)
+        observe(index, index, side, with_depth=False)
         self.assertFalse(retarget.contacts)
+        observe(index, index, side)
+        self.assertEqual(retarget.contacts, ((0, 3),))
+        self.assertFalse(shape.held_digits[3])
         observe(ring, ring, face)
         self.assertFalse(shape.edge_on)
         self.assertEqual(retarget.contacts, ((2, 3),))
