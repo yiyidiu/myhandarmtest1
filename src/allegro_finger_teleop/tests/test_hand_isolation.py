@@ -125,6 +125,41 @@ class HandIsolation(unittest.TestCase):
         self.assertEqual(pinch[0], 1.)
         self.assertAlmostEqual(span[0], sum(self.model.pad_radii[[0, 3]]))
 
+    def test_little_side_recovers_a_permuted_finger_without_predicting_the_sequence(self):
+        from side_pinch import SidePinchIdentity
+        tracker = SidePinchIdentity()
+        across = self.open[5]-self.open[17]
+        across /= np.linalg.norm(across)
+        along = self.open[9]-self.open[0]
+        along -= across*(across @ along)
+        along /= np.linalg.norm(along)
+        front = np.array([across, along, np.cross(across, along)])
+        side = np.array([[0, 0, -1], [0, 1, 0], [1, 0, 0]]) @ front
+
+        def observation(points, rotation):
+            camera = points @ rotation.T
+            pixels = 900*camera[:, :2] + [320, 240]
+            depth = .8 + camera[:, 2]
+            return dict(confidence=.9, image_landmarks_px=pixels, surface_depths_m=depth,
+                        primary_image_landmarks_px=pixels, primary_surface_depths_m=depth)
+
+        poses = [human_hand(np.eye(4)[f]*.85, pinch=f, spread=.12) for f in range(3)]
+        for f in (2, 0, 1):
+            for _ in range(3):
+                tracker.match(poses[f], front, observation(poses[f], front))
+        for f in (2, 1, 2, 0):
+            # Both estimators name the visible bent chain 'index'. Palm anchors
+            # and the measured depths at the finger pixels stay on the same hand.
+            order = np.arange(21)
+            order[HUMAN[[0, f], 1:].ravel()] = HUMAN[[f, 0], 1:].ravel()
+            mislabeled = poses[f][order]
+            obs = observation(mislabeled, side)
+            unknown = dict(obs, surface_depths_m=[None]*21, primary_surface_depths_m=[None]*21)
+            self.assertIsNone(tracker.match(mislabeled, side, unknown))
+            self.assertEqual(tracker.match(mislabeled, side, obs), (0, f))
+            self.assertIsNone(tracker.match(self.open, side, observation(self.open, side)))
+            self.assertIsNone(tracker.partner)
+
     def test_fist_survives_view_deformation_but_can_open_a_digit_while_turning(self):
         from test_fingertip_graph import folded_fist
         from test_wrist_hand import long_hand

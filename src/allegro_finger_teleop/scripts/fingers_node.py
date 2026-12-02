@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive the simulated FR3 palm and the left Allegro from the same calibrated camera frames."""
 import json
+import os
 from pathlib import Path
 from queue import Empty, Full, Queue
 import time
@@ -21,6 +22,7 @@ from arm_reference import SelfClearance
 from finger_stream import FingerStream
 from object_impedance import ObjectPinch
 from retarget import AllegroModel, MIDDLE_WEIGHTS
+from side_pinch import load_pinch_profile
 
 
 NS = "/fr3_allegro"
@@ -57,6 +59,7 @@ def enable_grasp_impedance(names, gains):
 
 def main():
     rospy.init_node("allegro_fingers")
+    pinch_references = load_pinch_profile(os.environ.get('FR3_PINCH_PROFILE'))
     mode = rospy.get_param("~source")
     names = rospy.get_param(NS + "/hand_controller/joints")
     description = rospy.get_param("/robot_description")
@@ -122,7 +125,7 @@ def main():
         object_mode = rospy.Publisher(NS + "/object_pinch", String, queue_size=1)
     stream = FingerStream(model, rospy.get_param(NS + "/open_hand"),
                           middle_weights=rospy.get_param("~middle_weights", list(MIDDLE_WEIGHTS)),
-                          housing_guard=housing_guard, object_pinch=object_pinch)
+                          housing_guard=housing_guard, object_pinch=object_pinch, pinch_references=pinch_references)
     rospy.set_param(NS + "/fingers_ready", True)
     if ready_path is not None:
         ready_path.touch(exist_ok=False)
@@ -149,7 +152,9 @@ def main():
             accepted += 1
             if mode == "replay":
                 rospy.set_param(NS + "/replay_accepted_frames", accepted)
-            unresolved = stream.shape.edge_on and stream.shape.hidden_partners.any()
+            unresolved = (stream.side_pinch.partner is None and
+                          (stream.side_pinch.evaluating_single_pair or
+                           (stream.shape.edge_on and stream.shape.hidden_partners.any())))
             if unresolved:
                 rospy.logwarn_throttle(2., "手指根部在画面中重叠。稍微转回手掌，确认捏合手指后可再转腕。")
             gesture.publish("pinch_unresolved" if unresolved and not stream.retargeter.contacts else stream.retargeter.gesture)

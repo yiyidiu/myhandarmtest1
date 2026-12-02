@@ -4,8 +4,9 @@ from typing import Optional
 
 import numpy as np
 
-from retarget import Retargeter, ThumbFilter, MIDDLE_WEIGHTS
+from retarget import HUMAN, MIDDLE_WEIGHTS, Retargeter, ThumbFilter, unit
 from hand_shape import HandShape
+from side_pinch import SidePinchIdentity
 from wrist_arm import WristArm, read_wrist
 from wrist_motion import PalmMotionSupport
 
@@ -38,9 +39,10 @@ class Commands:
 
 
 class FingerStream:
-    def __init__(self, model, open_q, arm_model=None, middle_weights=MIDDLE_WEIGHTS, require_wrist_support=False, housing_guard=None, object_pinch=None):
+    def __init__(self, model, open_q, arm_model=None, middle_weights=MIDDLE_WEIGHTS, require_wrist_support=False, housing_guard=None, object_pinch=None, pinch_references=None):
         self.model = model
         self.object_pinch = object_pinch
+        self.pinch_references = pinch_references
         self.housing_guard = housing_guard
         self.middle_weights = middle_weights
         self.require_wrist_support = require_wrist_support
@@ -144,6 +146,7 @@ class FingerStream:
             self.retargeter = Retargeter(self.model, self.open_q, reference, self.middle_weights)
             self.last_hand_goal = None
             self.shape = HandShape(reference, ref["hand_landmarks"], ref.get("measured_wrist_rotation_row_major"))
+            self.side_pinch = SidePinchIdentity(self.pinch_references)
             self.thumb_filter = ThumbFilter(reference)
             self.arm_map = None
             self.palm_support = None
@@ -163,6 +166,7 @@ class FingerStream:
             # motion budget. The human and robot poses recorded at C stay fixed.
             dt = min(dt, 1/30)
             self.shape.interrupt()
+            self.side_pinch.interrupt()
         commands = Commands(dt)
         reasons = []
         fresh_rotation = packet.get("orientation_held") is False and packet.get("orientation_channel_valid") is True
@@ -171,7 +175,28 @@ class FingerStream:
             points = read_landmarks(observation)
             if not fresh_rotation and observation.get("wrist_frame_measured") is not True:
                 raise ValueError("等待同帧腕姿和手指观测")
-            shape = self.shape.update(points, observation, packet.get("measured_wrist_rotation_row_major"))
+            rotation = packet.get("measured_wrist_rotation_row_major")
+            shape = self.shape.update(points, observation, rotation)
+            observed, separated, only = self.shape.observed_tip, self.shape.separated_tip, self.shape.edge_on
+            previous_partner = self.side_pinch.partner
+            pair = self.side_pinch.match(points, rotation, observation)
+            if pair is not None:
+                source, partner = pair
+                # Rebind the currently measured bend to its own knuckle. Do
+                # not drive the other finger from the mislabeled, bent chain.
+                current, _ = self.shape.register(points)
+                exchange = ((source, partner), (partner, source)) if source != partner else ((source, source),)
+                for dest, src in exchange:
+                    chain = HUMAN[dest]
+                    bones = unit(np.diff(current[HUMAN[src]], axis=0))
+                    shape[chain[1:]] = current[chain[0]] + np.cumsum(bones*self.shape.lengths[dest, :, None], axis=0)
+                shape[HUMAN[3]] = current[HUMAN[3]]
+                observed = np.arange(3) == partner
+                separated, only = ~observed, True
+            elif self.side_pinch.evaluating_single_pair or (previous_partner is not None and self.shape.edge_on):
+                # An unresolved silhouette is not a new index contact. Keep the
+                # continuous shape tasks, including opening, active meanwhile.
+                observed, only = np.zeros(3, dtype=bool), True
             filtered = self.thumb_filter.update(shape, dt)
             # Gazebo effort feedback can overshoot a stop by a few microradians.
             # Do not seed the smoothing state outside the URDF command bounds:
@@ -180,8 +205,7 @@ class FingerStream:
                         if resuming else self.q)
             prior_goal = previous if resuming or self.last_hand_goal is None else self.last_hand_goal
             goal = self.retargeter.step(filtered, prior_goal, dt, measured=measured,
-                                        observed_tip=self.shape.observed_tip, separated_tip=self.shape.separated_tip,
-                                        retained_only=self.shape.edge_on)
+                                        observed_tip=observed, separated_tip=separated, retained_only=only)
             if self.object_pinch is not None:
                 if resuming or self.last_hand_goal is None:
                     self.object_pinch.partners = ()
@@ -196,6 +220,11 @@ class FingerStream:
             if self.shape.image_required:
                 averaged = self.filter_finger_goals(goal, previous, prior_goal, dt,
                                                     resuming or self.last_hand_goal is None)
+                if pair is not None:
+                    # The identified pads already have a speed-bounded IK goal.
+                    # Filtering that limited step again slowed short changes of partner.
+                    participants = np.unique([source, partner, 3])
+                    averaged.reshape(4, 4)[participants] = goal.reshape(4, 4)[participants]
             limit = self.model.speed*dt
             self.q = np.clip(averaged, np.maximum(self.model.lower, previous-limit),
                              np.minimum(self.model.upper, previous+limit))
@@ -209,6 +238,7 @@ class FingerStream:
             commands.hand, commands.points = self.q, points
         except (ValueError, TypeError, np.linalg.LinAlgError) as exc:
             self.shape.interrupt()
+            self.side_pinch.interrupt()
             reasons.append(str(exc))
         if self.arm_model is not None and arm_measured is not None:
             try:

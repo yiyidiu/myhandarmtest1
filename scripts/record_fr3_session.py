@@ -96,9 +96,17 @@ def main():
     parent.mkdir(exist_ok=True, parents=True)
     if shutil.disk_usage(parent).free < STOP_FREE_BYTES:
         raise RuntimeError('录制未启动：可用空间低于 302 GiB，需为你保留至少 300 GiB。')
+    profile_path = os.environ.get('FR3_PINCH_PROFILE')
+    profile = Path(profile_path).expanduser().read_bytes() if profile_path else None
     directory = Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S-'), dir=parent))
     print('本次录制目录', directory, flush=True)
     env = os.environ.copy()
+    if profile is not None:
+        # Preserve the numeric reference actually used, even if the operator
+        # later selects a different one for another session.
+        saved_profile = directory / 'left-pinch.json'
+        saved_profile.write_bytes(profile)
+        env['FR3_PINCH_PROFILE'] = str(saved_profile)
     env['FR3_RECORDING_DIRECTORY'] = str(directory)
     env['TELEOP_ROBOT_FEEDBACK_FILE'] = str(directory / 'robot_feedback.json')
     record_rgbd = mode == 'live' and env.get('FR3_RECORD_RGBD') == 'true'
@@ -121,6 +129,7 @@ def main():
         'code': code, 'code_had_uncommitted_changes': changed,
         'record_rgbd': record_rgbd,
         'record_observations': record_observations,
+        'pinch_profile': 'left-pinch.json' if profile is not None else None,
         'camera_resolution': env.get('TELEOP_CAMERA_RESOLUTION', '640x480'),
         'started_unix_s': time.time(),
     }
