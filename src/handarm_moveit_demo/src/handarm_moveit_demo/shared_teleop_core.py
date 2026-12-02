@@ -311,7 +311,8 @@ class AprilTagV3PoseContinuityFilter:
                  position_quiet_step_m: float = 0.0,
                  position_responsive_step_m: Optional[float] = None,
                  rotation_quiet_step_rad: float = 0.0,
-                 rotation_responsive_step_rad: Optional[float] = None) -> None:
+                 rotation_responsive_step_rad: Optional[float] = None,
+                 reference_rate_hz: Optional[float] = None) -> None:
         self.maximum_position_step_m = float(maximum_position_step_m)
         self.maximum_rotation_step_rad = float(maximum_rotation_step_rad)
         self.position_alpha = float(position_alpha)
@@ -336,6 +337,10 @@ class AprilTagV3PoseContinuityFilter:
             rotation_quiet_step_rad
             if rotation_responsive_step_rad is None else
             rotation_responsive_step_rad)
+        self.reference_rate_hz = None if reference_rate_hz is None else float(reference_rate_hz)
+        if self.reference_rate_hz is not None and (not math.isfinite(self.reference_rate_hz)
+                                                   or self.reference_rate_hz <= 0.):
+            raise ValueError("pose filter reference rate must be positive")
         if (not math.isfinite(self.maximum_position_step_m) or
                 self.maximum_position_step_m <= 0.0 or
                 not math.isfinite(self.maximum_rotation_step_rad) or
@@ -355,6 +360,7 @@ class AprilTagV3PoseContinuityFilter:
             raise ValueError("V3 pose-continuity limits and alphas are invalid")
         self.last_position: Optional[np.ndarray] = None
         self.last_rotation: Optional[np.ndarray] = None
+        self.last_timestamp: Optional[float] = None
         self.last_reason = ""
         self.last_position_alpha = 1.0
         self.last_rotation_alpha = 1.0
@@ -362,6 +368,7 @@ class AprilTagV3PoseContinuityFilter:
     def reset(self) -> None:
         self.last_position = None
         self.last_rotation = None
+        self.last_timestamp = None
         self.last_reason = ""
         self.last_position_alpha = 1.0
         self.last_rotation_alpha = 1.0
@@ -395,6 +402,7 @@ class AprilTagV3PoseContinuityFilter:
             if sample.valid:
                 self.last_position = sample.position.copy()
                 self.last_rotation = sample.rotation.copy()
+                self.last_timestamp = sample.timestamp
                 self.last_reason = ""
             return sample
 
@@ -462,16 +470,26 @@ class AprilTagV3PoseContinuityFilter:
             rotation_size, self.rotation_alpha, self.rotation_alpha_max,
             self.rotation_quiet_step_rad,
             self.rotation_responsive_step_rad)
-        if position_size > self.maximum_position_step_m:
-            position_step *= self.maximum_position_step_m / position_size
+        elapsed_frames = 1.0
+        if self.reference_rate_hz is not None and self.last_timestamp is not None:
+            # Preserve the configured response in seconds when inference drops
+            # from 30 Hz to 8 Hz. A fixed gain per received frame multiplied
+            # both smoothing lag and step-limited travel time on slower hosts.
+            elapsed_frames = max(0., min(sample.timestamp-self.last_timestamp, .20))*self.reference_rate_hz
+            self.last_position_alpha = 1.-(1.-self.last_position_alpha)**elapsed_frames
+            self.last_rotation_alpha = 1.-(1.-self.last_rotation_alpha)**elapsed_frames
+        position_limit = self.maximum_position_step_m*elapsed_frames
+        rotation_limit = self.maximum_rotation_step_rad*elapsed_frames
+        if position_size > position_limit:
+            position_step *= position_limit / position_size
         limited_position = self.last_position + position_step
         filtered_position = (
             self.last_position +
             self.last_position_alpha *
             (limited_position - self.last_position))
 
-        if rotation_size > self.maximum_rotation_step_rad:
-            rotation_step *= self.maximum_rotation_step_rad / rotation_size
+        if rotation_size > rotation_limit:
+            rotation_step *= rotation_limit / rotation_size
         filtered_rotation = project_to_so3(
             self.last_rotation @ so3_exp(
                 self.last_rotation_alpha * rotation_step))
@@ -482,6 +500,7 @@ class AprilTagV3PoseContinuityFilter:
             sample.gesture_confidence)
         self.last_position = output.position.copy()
         self.last_rotation = output.rotation.copy()
+        self.last_timestamp = sample.timestamp
         self.last_reason = (
             "C_ZERO_RETREAT_OVERRIDE" if retreat_override else "")
         return output

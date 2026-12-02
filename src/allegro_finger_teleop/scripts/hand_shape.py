@@ -635,6 +635,7 @@ class HandShape:
             # identity order obscured or no independent signature at calibration.
             whole_fist = bool(image_valid and signatures is not None and
                               np.all(signatures[:, :3, 0] < .70) and np.all(signatures[:, :3, 1] < 1.10))
+            independently_closed = whole_fist
             # All three deeply shortened chains are direct fist evidence.
             # Requiring every auxiliary digit to be visible left a confirmed
             # open pose latched for seconds after MANO had already seen a fist.
@@ -721,7 +722,11 @@ class HandShape:
                     changed[3] &= thumb_evidence
             agreement = np.sum(displacement*self.pending_displacement,axis=(1,2))
             paired = np.r_[self.current_tip_evidence, self.current_tip_evidence.any(), False]
-            confirmed = changed & ((self.pending & (agreement > 0)) | paired)
+            # Two synchronized estimators already corroborate this full fist.
+            # Requiring one more inference frame added 100--150 ms at the
+            # measured live rate. Single-estimator and partial changes retain
+            # their temporal confirmation, as do the turn/visibility gates above.
+            confirmed = changed & ((self.pending & (agreement > 0)) | paired | independently_closed)
             self.pending = changed
             self.pending_displacement = displacement
             changed = confirmed

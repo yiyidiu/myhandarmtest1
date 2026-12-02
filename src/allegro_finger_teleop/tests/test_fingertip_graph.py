@@ -284,6 +284,43 @@ class FingertipGraphTest(unittest.TestCase):
             for i in set(range(3))-set(group):
                 self.assertLess(np.abs((q-OPEN).reshape(4,4)[i]).max(), np.deg2rad(3.0))
 
+    def test_confirmed_partner_replaces_a_stale_close_neighbor(self):
+        hand = opposition((0, 1))
+        self.mapping.targets(hand, .08)
+        self.assertEqual(self.mapping.contacts, ((0, 3), (1, 3)))
+        self.mapping.targets(hand, .08, observed_tip=np.array([False, True, False]))
+        self.assertEqual(self.mapping.contacts, ((1, 3),))
+
+    def test_pinch_escapes_hyperextended_ik_branch_with_bounded_motion(self):
+        q = np.array(OPEN)
+        q[:4] = [.55, -.20, -.20, -.25]
+        q[12:] = [.40, -.15, .90, .85]
+        hand = opposition((0,))
+        for _ in range(7):
+            previous = q.copy()
+            q = self.mapping.step(hand, q, .08, measured=q,
+                                  observed_tip=np.array([True, False, False]))
+            self.assertTrue(np.all(np.abs(q-previous) <= self.model.speed*.08+1e-9))
+            self.assertTrue(np.all(q >= self.model.lower))
+            self.assertTrue(np.all(q <= self.model.upper))
+        tips = self.model.kinematics(q)[0][:, 4]
+        self.assertLess(abs(np.linalg.norm(tips[0]-tips[3])-.024), .002)
+        self.assertTrue(np.all(q[1:4] > 0.))
+
+    def test_two_current_fist_observations_do_not_wait_an_extra_frame(self):
+        from hand_shape import HandShape
+        from test_hand_isolation import image_observation, PALM_TO_CAMERA
+        from perception_hamer.src.finger_observation import finger_shape_signature
+        def observation(points):
+            value = image_observation(points, PALM_TO_CAMERA, np.array([0., 0., .63]))
+            value["shape_signatures"] = [finger_shape_signature(points)]*2
+            return value
+        filt = HandShape(self.open, observation(self.open), PALM_TO_CAMERA)
+        fist = folded_fist()
+        expected = filt.register(fist)[0]
+        actual = filt.update(fist, observation(fist), PALM_TO_CAMERA)
+        np.testing.assert_allclose(actual[HUMAN[:3]], expected[HUMAN[:3]], atol=1e-10)
+
     def test_wrist_and_contact_mapping_after_closed_pose(self):
         q = np.array(OPEN)
         for group in ((0,), (0,1), (0,1,2), (1,2), (2,), (1,), (0,)):

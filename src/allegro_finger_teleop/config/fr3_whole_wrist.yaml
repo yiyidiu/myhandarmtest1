@@ -1,4 +1,4 @@
-# FR3 geometry and controller interfaces. Wrist gains and filters come from shared_teleop_core.launch.
+# FR3 geometry, controller interfaces, and live wrist response overrides.
 # These global parameters are read by the C++ collision / kinematic guard.
 servo_server:
   lower_singularity_threshold: 40.0
@@ -9,6 +9,23 @@ robot_description_kinematics:
     kinematics_solver: trac_ik_kinematics_plugin/TRAC_IKKinematicsPlugin
     kinematics_solver_timeout: 0.02
     solve_type: Speed
+six_dof_trend:
+  # Maintain the original 30 Hz smoothing response at the measured camera rate.
+  pose_filter_reference_rate_hz: 30.0
+  # 90% convergence in about 0.29 s before the existing velocity/collision limits.
+  translation_error_gain_per_s: 8.0
+  rotation_error_gain_per_s: 8.0
+  maximum_linear_velocity_mps: 0.60
+  maximum_linear_speed_norm_mps: 0.60
+  maximum_angular_velocity_radps: 3.0
+  maximum_angular_speed_norm_radps: 3.0
+moveit_servo_output_adapter:
+  maximum_linear_velocity_mps: 0.60
+  maximum_angular_velocity_radps: 3.0
+  # Stop from either Cartesian cap within the existing 0.25 s watchdog ramp.
+  # The downstream FR3 joint acceleration and swept collision checks still apply.
+  maximum_linear_acceleration_mps2: 3.0
+  maximum_angular_acceleration_radps2: 12.0
 shared_teleop:
   assistance:
     move_group: fr3_arm

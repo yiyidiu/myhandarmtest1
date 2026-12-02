@@ -369,10 +369,10 @@ class Retargeter:
                 self.power_grasp = False
         elif observed_tip is not None and np.any(observed_tip) and not self.power_grasp:
             verified = {(i,3) for i in np.flatnonzero(observed_tip)}
-            # Unverified neighbors may join once their own distal pads also
-            # converge. A merely flexing finger cannot displace the verified pair.
-            additions = {c for c in self.contacts if c[1] == 3 and distances[c] < .24*self.width}
-            self.contacts = tuple(sorted(verified | additions))
+            # The held shape of a previously pinching finger is not a new
+            # contact observation. Adding it here made a change of partner
+            # become a false two-finger grasp and delayed the new pinch.
+            self.contacts = tuple(sorted(verified))
         relative = tips[:3] - tips[3]
         pinch, span = np.zeros(3), np.zeros(3)
         for f, site in self.contacts:
@@ -675,8 +675,24 @@ class Retargeter:
             cached_jac = np.concatenate([j.reshape(-1, 16) for j in jacobians])
             return cached_residual, cached_jac
 
+        # Solve the reachable posture before limiting the commanded motion.
+        # Per-frame speed bounds inside IK could trap an opposed finger in
+        # hyperextension: every locally improving step folded the thumb into
+        # a housing, even though a normal flexed solution was reachable.
         solved = least_squares(lambda q: evaluate(q)[0], previous, jac=lambda q: evaluate(q)[1],
-                               bounds=(lo, hi), max_nfev=12, ftol=1e-5, xtol=1e-5, gtol=1e-7)
+                               bounds=(model.lower, model.upper), max_nfev=16,
+                               ftol=1e-5, xtol=1e-5, gtol=1e-7)
+        if self.contacts:
+            skeleton = model.kinematics(solved.x)[0]
+            contact_error = max(abs(np.linalg.norm(skeleton[f, site+1]-skeleton[3,4])-span[f])
+                                for f, site in self.contacts)
+            if contact_error > .004:
+                alternate = least_squares(lambda q: evaluate(q)[0], self.open_q,
+                                          jac=lambda q: evaluate(q)[1],
+                                          bounds=(model.lower, model.upper), max_nfev=20,
+                                          ftol=1e-5, xtol=1e-5, gtol=1e-7)
+                if alternate.cost < solved.cost:
+                    solved = alternate
         if not np.isfinite(solved.x).all():
             raise ValueError("non-finite Allegro solution")
-        return solved.x
+        return np.clip(solved.x, lo, hi)

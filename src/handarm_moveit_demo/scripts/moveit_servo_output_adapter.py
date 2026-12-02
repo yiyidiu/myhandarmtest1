@@ -164,8 +164,13 @@ class MoveItServoOutputAdapter:
                         # angular request that burst through at release.
                         escaping = (approved * velocity > 1e-9)
                         velocity[escaping] *= gain
-                        for part, cap in ((slice(0, 3), .30), (slice(3, 6), 2.0)):
-                            velocity[part] *= min(1.0, cap / max(1e-12, np.linalg.norm(velocity[part])))
+                        if gain > 1.0:
+                            # These conservative caps apply to boosted escape
+                            # requests. Ordinary following already has its
+                            # configured limits; clipping it here silently
+                            # overrode the FR3 profile on every feedback tick.
+                            for part, cap in ((slice(0, 3), .30), (slice(3, 6), 2.0)):
+                                velocity[part] *= min(1.0, cap / max(1e-12, np.linalg.norm(velocity[part])))
                     strongly_limited = (feedback.get("singularity_limited") is True or
                                         feedback.get("joint_limit_limited") is True)
                     measured = np.asarray(feedback.get("measured_velocity", [float("inf")] * 6))
