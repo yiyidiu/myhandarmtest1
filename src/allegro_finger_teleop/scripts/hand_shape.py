@@ -288,6 +288,11 @@ class HandShape:
         labels while still locating their visible tips. Only reassign a contact
         when one primary fingertip uniquely explains that measured location.
         """
+        # The auxiliary fit can also misclassify a real side view as frontal.
+        # Measured contact evidence must not depend on that view label.
+        sensor_contact = self.projected_sensor_contact(points, observation)
+        if sensor_contact is not None:
+            return sensor_contact
         xy = np.asarray(observation.get("image_landmarks_px"), dtype=float)
         rotation = np.asarray(rotation, dtype=float)
         depths = np.asarray(observation.get("surface_depths_m"), dtype=float)
@@ -339,6 +344,42 @@ class HandShape:
             corrected["independent_tip_gaps"] = world
         return corrected
 
+    def projected_sensor_contact(self, points, observation):
+        """Use native projection plus measured depth when the auxiliary fit misses a curl.
+
+        The projected skeleton is not a second pose estimator. Contact requires
+        actual depth samples at its two tip pixels as well as a unique tight
+        pair; no synthetic or inferred depth is substituted for missing data.
+        """
+        xy = np.asarray(observation.get("primary_image_landmarks_px"), dtype=float)
+        depths = np.asarray(observation.get("primary_surface_depths_m"), dtype=float)
+        if (float(observation.get("confidence", 0.)) < .65 or
+                xy.shape != (21, 2) or depths.shape != (21,) or not np.isfinite(xy).all()):
+            return None
+        size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
+        tips = np.array([8, 12, 16])
+        gap = np.linalg.norm(points[tips]-points[4], axis=1)/self.width
+        image_gap = np.linalg.norm(xy[tips]-xy[4], axis=1)/size
+        target = int(np.argmin(gap))
+        if (gap[target] >= .32 or np.min(np.delete(gap, target))-gap[target] <= .25 or
+                image_gap[target] >= .12 or
+                np.min(np.delete(image_gap, target))-image_gap[target] <= .15 or
+                not np.isfinite(depths[[4, tips[target]]]).all() or
+                abs(depths[4]-depths[tips[target]]) >= .016):
+            return None
+        auxiliary = np.asarray(observation.get("image_landmarks_px"), dtype=float)
+        if auxiliary.shape == (21, 2) and np.isfinite(auxiliary).all():
+            auxiliary_gap = np.linalg.norm(auxiliary[tips]-auxiliary[4], axis=1)/size
+            other = int(np.argmin(auxiliary_gap))
+            if auxiliary_gap[other] < .22:
+                measured_contact = .5*(auxiliary[4]+auxiliary[tips[other]])
+                if np.linalg.norm(measured_contact-.5*(xy[4]+xy[tips[target]]))/size >= .20:
+                    return None
+        corrected = dict(observation, image_landmarks_px=xy, surface_depths_m=depths)
+        # Do not count the primary model twice as independent 3-D evidence.
+        corrected.pop("independent_tip_gaps", None)
+        return corrected
+
     def edge_opposition(self, gap, xy, observation, covered=None):
         """Retain hidden pairs, or acquire a separately visible RGB-D tip pair."""
         close = gap < .67
@@ -385,6 +426,12 @@ class HandShape:
         acquired = witness
         self.current_tip_evidence = acquired | just_released
         self.tip_gap_at_contact[acquired] = gap[acquired]
+        # A current RGB-D contact supersedes old frontal-view separation.
+        # Otherwise the retargeter receives both contact=True and apart=True
+        # and restores a .70-palm-width gap after selecting the correct pair.
+        self.separated_votes[acquired] = 0
+        self.separated_age[acquired] = 99
+        self.separation_frames[acquired] = 0
         if acquired.any():
             other = ((self.observed_tip | self.hidden_partners) & ~acquired
                      & (gap > np.min(gap[acquired])+.35))
@@ -402,6 +449,12 @@ class HandShape:
         """Use digit identity in 3-D and, when visible, independent image convergence."""
         xy = np.asarray(observation.get("image_landmarks_px"), dtype=float)
         gap = np.linalg.norm(candidate[[8, 12, 16]] - candidate[4], axis=1) / self.width
+        # Evidence ages in every view; entering the side-view branch must not
+        # leave old separation votes alive indefinitely.
+        self.depth_pair_age = np.minimum(self.depth_pair_age + 1, 99)
+        self.depth_pair_votes[self.depth_pair_age > 5] = 0
+        self.separated_age = np.minimum(self.separated_age + 1, 99)
+        self.separated_votes[self.separated_age > 5] = 0
         covered = np.zeros(3, dtype=bool)
         if xy.shape == (21, 2) and np.isfinite(xy).all():
             size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
@@ -421,10 +474,6 @@ class HandShape:
         approach = (gap < .60) & (gap+.28 < other)
         tight = (gap < .32) & (gap+.25 < other)
         surface = np.zeros(3, dtype=bool)
-        self.depth_pair_age = np.minimum(self.depth_pair_age + 1, 99)
-        self.depth_pair_votes[self.depth_pair_age > 5] = 0
-        self.separated_age = np.minimum(self.separated_age + 1, 99)
-        self.separated_votes[self.separated_age > 5] = 0
         image_valid = xy.shape == (21, 2) and np.isfinite(xy).all()
         self.missing_image_frames = 0 if image_valid else self.missing_image_frames + 1
         # A briefly missing independent observation is common between detector frames.

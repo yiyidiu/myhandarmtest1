@@ -80,6 +80,51 @@ class HandIsolation(unittest.TestCase):
         shape.opposition_support(biased, corrected)
         np.testing.assert_array_equal(shape.observed_tip, [False, True, False])
 
+    def test_native_projection_requires_measured_depth_to_recover_a_missed_curl(self):
+        middle = human_hand([0, .85, 0, 0], pinch=1)
+        side = matrices(Rotation.from_euler('y', 70, degrees=True)) @ PALM_TO_CAMERA
+        auxiliary = image_observation(self.open, side, self.position)
+        actual = image_observation(middle, side, self.position)
+        obs = dict(auxiliary, confidence=.95,
+                   primary_image_landmarks_px=actual['image_landmarks_px'],
+                   primary_surface_depths_m=actual['surface_depths_m'])
+        shape = HandShape(self.open)
+        # Do not substitute a model prediction for missing physical depth.
+        missing = dict(obs, primary_surface_depths_m=None)
+        self.assertIsNone(shape.projected_sensor_contact(middle, missing))
+        different_depth = np.asarray(actual['surface_depths_m']).copy()
+        different_depth[12] = different_depth[4]+.08
+        self.assertIsNone(shape.projected_sensor_contact(
+            middle, dict(obs, primary_surface_depths_m=different_depth)))
+        # This must also work when the auxiliary view label is wrong.
+        for edge in (False, True):
+            shape = HandShape(self.open)
+            shape.edge_on = edge
+            corrected = shape.contact_observation(middle, side, obs)
+            shape.opposition_support(middle, corrected)
+            np.testing.assert_array_equal(shape.observed_tip, [False, True, False])
+
+    def test_new_side_pinch_clears_previous_frontal_separation(self):
+        from perception_hamer.src.finger_observation import normalized_thumb_tip_gaps
+        shape = HandShape(self.open)
+        retarget = Retargeter(self.model, OPEN, self.open)
+        front = image_observation(self.open, PALM_TO_CAMERA, self.position)
+        front['independent_tip_gaps'] = normalized_thumb_tip_gaps(self.open)
+        for _ in range(3):
+            shape.opposition_support(self.open, front)
+        self.assertTrue(shape.separated_tip[0])
+        index = human_hand([.85, 0, 0, 0], pinch=0)
+        side = matrices(Rotation.from_euler('y', 70, degrees=True)) @ PALM_TO_CAMERA
+        obs = image_observation(index, side, self.position)
+        obs['independent_tip_gaps'] = normalized_thumb_tip_gaps(index)
+        shape.edge_on = True
+        shape.opposition_support(index, obs)
+        self.assertTrue(shape.observed_tip[0])
+        self.assertFalse(shape.separated_tip[0])
+        _, _, pinch, span, _ = retarget.targets(index, .04, shape.observed_tip, shape.separated_tip, True)
+        self.assertEqual(pinch[0], 1.)
+        self.assertAlmostEqual(span[0], sum(self.model.pad_radii[[0, 3]]))
+
     def test_fist_survives_view_deformation_but_can_open_a_digit_while_turning(self):
         from test_fingertip_graph import folded_fist
         from test_wrist_hand import long_hand

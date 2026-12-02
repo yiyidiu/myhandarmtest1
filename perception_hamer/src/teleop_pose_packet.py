@@ -1177,6 +1177,12 @@ def build_live_teleop_packet(
                     "wrist_frame_measured": True,
                     "confidence": float(finger_observation.confidence),
                 }
+                primary_pixels = normalized_crop_points_to_original(
+                    result.pred_keypoints_2d_crop_normalized,
+                    result.quality["affine_original_to_crop"], 256)
+                provenance["hand_landmarks"]["primary_image_landmarks_px"] = primary_pixels.tolist()
+                provenance["hand_landmarks"]["primary_surface_depths_m"] = finger_surface_depths(
+                    primary_pixels, frame.aligned_depth_raw, frame.depth_scale_m_per_unit, wrist[2])
                 if "finger_image_landmarks_px" in estimates:
                     xy = estimates["finger_image_landmarks_px"]
                     provenance["hand_landmarks"]["image_landmarks_px"] = xy
