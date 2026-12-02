@@ -3,7 +3,9 @@
 
 The capture worker owns a one-element overwrite mailbox.  If HaMeR is slower
 than the D455, old frames are dropped before inference instead of queued.
-Normal live mode never saves images.  ``--experiment`` explicitly enables the
+Normal live mode never saves images. An optional diagnostic directory saves
+one exact RGB-D inference frame per second after C, in the background.
+``--experiment`` explicitly enables the
 requested RGB/aligned-depth/JSONL/overlay-video development recording.
 """
 
@@ -103,6 +105,30 @@ from perception_hamer.src.teleoperation_core_mano_renderer import (
     TeleoperationCoreRenderFrame,
     render_inference_frame,
 )
+
+
+def save_observation_frame(directory, packet):
+    """Preserve the actual sensor input needed to diagnose persistent wrong digits."""
+    frame = packet.frame
+    folder = directory / str(packet.capture_sequence)
+    folder.mkdir()
+    if not cv2.imwrite(str(folder / "rgb.png"), cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR)):
+        raise RuntimeError("observation RGB write failed")
+    if not cv2.imwrite(str(folder / "aligned_depth.png"), frame.aligned_depth_raw):
+        raise RuntimeError("observation depth write failed")
+    metadata = dict(
+        capture_sequence=packet.capture_sequence,
+        color_frame_number=frame.color_frame_number,
+        depth_frame_number=frame.depth_frame_number,
+        color_timestamp_ms=frame.color_timestamp_ms,
+        depth_timestamp_ms=frame.depth_timestamp_ms,
+        capture_monotonic_ns=frame.host_monotonic_ns_alignment_completed,
+        color_intrinsics=frame.color_intrinsics,
+        depth_scale_m_per_unit=frame.depth_scale_m_per_unit,
+        bbox=np.asarray(packet.roi.bbox).tolist(),
+        is_right=None if packet.roi.is_right is None else bool(packet.roi.is_right),
+    )
+    (folder / "frame.json").write_text(json.dumps(metadata, ensure_ascii=False))
 
 
 EXPERIMENTS = (
@@ -1918,7 +1944,15 @@ def main() -> int:
     warmup_s = 0.0
     model_worker = None
     model_startup = None
+    observation_worker = None
+    observation_future = None
+    observation_directory = os.environ.get("TELEOP_OBSERVATION_DIRECTORY")
+    last_observation_saved = -float("inf")
     try:
+        if observation_directory:
+            observation_directory = Path(observation_directory)
+            observation_directory.mkdir(parents=True, exist_ok=True)
+            observation_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sensor-snapshot")
         if robot_ready_path is None:
             warmup_s, mano_topology, wrist_definitions = _prepare_live_model(
                 runner, args, ring_orientation_source)
@@ -3293,6 +3327,21 @@ def main() -> int:
                         )
                         teleop_skipped_since_report = 0
                         teleop_last_warning_at = warning_now
+            if observation_worker is not None:
+                if observation_future is not None and observation_future.done():
+                    try:
+                        observation_future.result()
+                    except Exception as exc:
+                        print("RGB-D diagnostic snapshot failed: {}".format(exc), file=sys.stderr, flush=True)
+                        observation_directory = None
+                    observation_future = None
+                # No queue of old images, no wait for compression on the control
+                # path, and only one input frame/second after the operator's C.
+                if (observation_directory is not None and teleop_control_gate.enabled
+                        and capture_monotonic_s-last_observation_saved >= 1.
+                        and (observation_future is None or observation_future.done())):
+                    observation_future = observation_worker.submit(save_observation_frame, observation_directory, packet)
+                    last_observation_saved = capture_monotonic_s
             if output_dir is not None and experiment_recording_active:
                 if full_experiment_recording:
                     rgb_name = f"rgb/{processed - 1:06d}.png"
@@ -3623,6 +3672,13 @@ def main() -> int:
             detector_sidecar.close()
         if model_worker is not None:
             model_worker.shutdown(wait=True)
+        if observation_worker is not None:
+            observation_worker.shutdown(wait=True)
+            if observation_future is not None:
+                try:
+                    observation_future.result()
+                except Exception as exc:
+                    print("RGB-D diagnostic snapshot failed: {}".format(exc), file=sys.stderr, flush=True)
         process_singleton.close()
 
 

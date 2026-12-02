@@ -74,6 +74,10 @@ def inspect_recording(directory, result):
         checks.update(rgb=any('/Color_' in s for s in streams), depth=any('/Depth_' in s for s in streams),
                       perception=result['perception_files'])
     result['missing'] = [name for name, ok in checks.items() if not ok]
+    if result.get('record_observations'):
+        result['observation_frames'] = len(list((directory / 'observation_frames').glob('*/frame.json')))
+        if not result['observation_frames']:
+            result['missing'].append('observation_frames_after_C')
     result['recording_complete'] = not result['missing']
 
 
@@ -98,8 +102,12 @@ def main():
     env['FR3_RECORDING_DIRECTORY'] = str(directory)
     env['TELEOP_ROBOT_FEEDBACK_FILE'] = str(directory / 'robot_feedback.json')
     record_rgbd = mode == 'live' and env.get('FR3_RECORD_RGBD') == 'true'
+    record_observations = mode == 'live' and env.get('FR3_RECORD_OBSERVATIONS') == 'true'
     env.pop('TELEOP_RGBD_RECORDING_FILE', None)
     env.pop('TELEOP_WRIST_DIAGNOSTICS_DIRECTORY', None)
+    env.pop('TELEOP_OBSERVATION_DIRECTORY', None)
+    if record_observations:
+        env['TELEOP_OBSERVATION_DIRECTORY'] = str(directory / 'observation_frames')
     if record_rgbd:
         env['TELEOP_RGBD_RECORDING_FILE'] = str(directory / 'rgbd.db3')
         env['TELEOP_WRIST_DIAGNOSTICS_DIRECTORY'] = str(directory / 'perception')
@@ -112,6 +120,8 @@ def main():
         'control_point': env.get('FR3_CONTROL_POINT', 'wrist'), 'scene': Path(env['FR3_WORLD']).name,
         'code': code, 'code_had_uncommitted_changes': changed,
         'record_rgbd': record_rgbd,
+        'record_observations': record_observations,
+        'camera_resolution': env.get('TELEOP_CAMERA_RESOLUTION', '640x480'),
         'started_unix_s': time.time(),
     }
 

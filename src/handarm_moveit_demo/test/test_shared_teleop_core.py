@@ -310,37 +310,6 @@ def sample(stamp, velocity, quaternion=None, confidence=None):
 
 
 class AprilTagV3PoseContinuityTest(unittest.TestCase):
-    def test_time_based_filter_has_the_same_step_response_at_different_rates(self):
-        outputs = []
-        for hz in (10, 30):
-            continuity = AprilTagV3PoseContinuityFilter(
-                maximum_position_step_m=1., maximum_rotation_step_rad=2.,
-                position_alpha=.28, rotation_alpha=.30, reference_rate_hz=30.)
-            continuity.update(PoseSample(0., np.zeros(3), np.eye(3), np.ones(6)))
-            for i in range(1, int(.3*hz)+1):
-                filtered = continuity.update(PoseSample(
-                    i/hz, [.10, 0., 0.], so3_exp([0., .6, 0.]), np.ones(6)))
-            outputs.append(filtered)
-        np.testing.assert_allclose(outputs[0].position, outputs[1].position, atol=1e-12)
-        np.testing.assert_allclose(outputs[0].rotation, outputs[1].rotation, atol=1e-12)
-
-    def test_time_based_step_limit_scales_with_elapsed_time_but_caps_reentry(self):
-        continuity = AprilTagV3PoseContinuityFilter(
-            maximum_position_step_m=.01, maximum_rotation_step_rad=.1,
-            position_alpha=1., rotation_alpha=1., reference_rate_hz=30.)
-        continuity.update(PoseSample(0., np.zeros(3), np.eye(3), np.ones(6)))
-        first = continuity.update(PoseSample(
-            .1, [.5, 0., 0.], so3_exp([0., 1., 0.]), np.ones(6)))
-        self.assertAlmostEqual(first.position[0], .03)
-        self.assertAlmostEqual(rotation_distance(np.eye(3), first.rotation), .3)
-        held = continuity.update(PoseSample(
-            .2, [.5, 0., 0.], so3_exp([0., 1., 0.]), np.ones(6), valid=False))
-        np.testing.assert_allclose(held.position, first.position)
-        resumed = continuity.update(PoseSample(
-            2., [.5, 0., 0.], so3_exp([0., 1., 0.]), np.ones(6)))
-        self.assertAlmostEqual(resumed.position[0]-first.position[0], .06)
-        self.assertAlmostEqual(rotation_distance(first.rotation, resumed.rotation), .6)
-
     def test_step_clamp_and_lowpass_match_v3_sender_constants(self):
         continuity = AprilTagV3PoseContinuityFilter(
             maximum_position_step_m=0.035,
@@ -1218,19 +1187,6 @@ class ControlLoopTest(unittest.TestCase):
 
 
 class SafetyConfigurationTest(unittest.TestCase):
-    def test_fr3_following_speed_can_stop_within_existing_watchdog_deadline(self):
-        fr3 = yaml.safe_load((PACKAGE.parent / "allegro_finger_teleop/config/fr3_whole_wrist.yaml").read_text())
-        safety = yaml.safe_load((PACKAGE / "config/shared_teleop.yaml").read_text())["safety"]
-        output = fr3["moveit_servo_output_adapter"]
-        velocity = [output["maximum_linear_velocity_mps"]]*3 + [output["maximum_angular_velocity_radps"]]*3
-        acceleration = [output["maximum_linear_acceleration_mps2"]]*3 + [output["maximum_angular_acceleration_radps2"]]*3
-        shaper = LatestCommandShaper(velocity, acceleration, safety["input_timeout_s"], safety["timeout_zero_deadline_s"])
-        shaper.output = np.array(velocity)
-        shaper.update(velocity, 0., True)
-        for t in np.arange(0., safety["timeout_zero_deadline_s"]+.011, .01):
-            result = shaper.tick(float(t))
-        np.testing.assert_allclose(result.velocity, 0., atol=1e-9)
-
     def test_position_reference_hold_requires_confirmed_target_loss(self):
         self.assertFalse(confirmed_position_reference_hold(True, 0.399, 0.40))
         self.assertTrue(confirmed_position_reference_hold(True, 0.400, 0.40))

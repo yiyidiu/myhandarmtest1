@@ -61,6 +61,25 @@ class HandIsolation(unittest.TestCase):
         shape.opposition_support(middle, corrected)
         np.testing.assert_array_equal(shape.observed_tip, [False, True, False])
 
+    def test_side_contact_reassociation_accepts_the_contact_gates_depth_bias(self):
+        shape = HandShape(self.open)
+        middle = human_hand([0, .85, 0, 0], pinch=1)
+        rotation = matrices(Rotation.from_euler('y', 70, degrees=True)) @ PALM_TO_CAMERA
+        # A primary depth bias must not veto an independently visible contact
+        # whose projected position and partner remain uniquely identifiable.
+        biased = middle.copy()
+        biased[4] = middle[12] + rotation.T @ np.array([0., 0., .5*shape.width])
+        xy = (biased @ rotation.T)[:, :2]*1000+[320, 240]
+        order = np.arange(21)
+        order[np.r_[6:9, 10:13]] = np.r_[10:13, 6:9]
+        obs = dict(image_landmarks_px=xy[order], surface_depths_m=np.full(21, .8),
+                   independent_tip_gaps=np.array([.12, 1.5, 1.8]))
+        corrected = shape.contact_observation(biased, rotation, obs)
+        np.testing.assert_allclose(corrected['image_landmarks_px'][12], xy[12])
+        shape.edge_on = True
+        shape.opposition_support(biased, corrected)
+        np.testing.assert_array_equal(shape.observed_tip, [False, True, False])
+
     def test_fist_survives_view_deformation_but_can_open_a_digit_while_turning(self):
         from test_fingertip_graph import folded_fist
         from test_wrist_hand import long_hand

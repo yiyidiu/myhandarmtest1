@@ -116,7 +116,6 @@ class SixDofTrendNode:
                     "pose_rotation_responsive_step_deg") is None else
                 math.radians(trend.get(
                     "pose_rotation_responsive_step_deg"))),
-            reference_rate_hz=rospy.get_param("~pose_filter_reference_rate_hz", None),
         )
         self.estimator = SixDofTrendEstimator(
             window_size=trend.get("window_size", 4),

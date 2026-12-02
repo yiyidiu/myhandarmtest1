@@ -38,6 +38,8 @@ cd fr3-allegro-teleop
 | 观看单线轴阻抗抓起、悬停和放回的合成输入演示 | `./run.sh --impedance-grasp --replay` |
 | 实时遥操作抓取同一物体 | `./run.sh --impedance-grasp --record` |
 
+排查侧视识别时，可使用 `TELEOP_CAMERA_RESOLUTION=640x480 FR3_RECORD_OBSERVATIONS=true ./run.sh --record`。除屏幕和控制记录外，按 C 启用后每秒后台保存一组未叠字的相机图像、对应深度和相机参数到本次录制的 `observation_frames/`。这一低频记录用于重查持续出现的错指，不是完整相机录像；普通 `--record` 仍不保存这些图像。
+
 ## 本版运行的代码
 
 | 环节 | 位置与含义 |

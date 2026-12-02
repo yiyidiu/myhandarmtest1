@@ -322,7 +322,10 @@ class HandShape:
         if (target == source or error[target] >= .25 or
                 root_separation < 2. or scale <= 0. or
                 np.min(np.delete(error, target))-error[target] <= .15 or
-                gap[target] >= .40 or np.min(np.delete(gap, target))-gap[target] <= .25 or
+                # Use the same supported primary-gap range as edge_opposition.
+                # A stricter .40 here discarded uniquely located RGB-D pairs
+                # that the actual contact gate accepts up to .60 palm widths.
+                gap[target] >= .60 or np.min(np.delete(gap, target))-gap[target] <= .25 or
                 np.linalg.norm(predicted[4]-xy[4])/size >= .20 or
                 np.sqrt(np.mean((predicted[PALM]-xy[PALM])**2))/size >= .10):
             return observation
