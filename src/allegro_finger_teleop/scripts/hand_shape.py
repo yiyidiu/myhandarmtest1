@@ -44,6 +44,7 @@ class HandShape:
         self.thumb_witnesses = []
         self.thumb_witness_age = 0
         self.thumb_evidence = 0
+        self.fist_thumb = False
         self.missing_image_frames = 0
         self.current_tip_evidence = np.zeros(3, dtype=bool)
         self.tip_gap_at_contact = np.full(3, np.nan)
@@ -410,7 +411,17 @@ class HandShape:
             if covered is not None:
                 witness &= ~covered
         else:
-            self.edge_release[close] = 0
+            # The auxiliary detector can disappear as the fingers straighten.
+            # Two fresh primary frames showing wide separation in both the
+            # image and 3-D release the previous pair even through that gap.
+            native = np.asarray(observation.get('primary_image_landmarks_px'), dtype=float)
+            if (native.shape == (21, 2) and np.isfinite(native).all()
+                    and float(observation.get('confidence', 0.)) >= .65):
+                size = max(np.linalg.norm(native[9]-native[0]), np.linalg.norm(native[5]-native[17]), 1.)
+                native_apart = (gap > 1.) & (np.linalg.norm(native[[8, 12, 16]]-native[4], axis=1) > .65*size)
+                self.edge_release = np.where(native_apart, np.minimum(self.edge_release+1, 2), 0)
+            else:
+                self.edge_release.fill(0)
         self.hidden_partners |= close & ~self.observed_tip
         released = self.edge_release >= 2
         if xy.shape == (21, 2) and np.isfinite(xy).all():
@@ -641,6 +652,7 @@ class HandShape:
 
     def interrupt(self):
         self.free_observations.clear()
+        self.fist_thumb = False
         self.thumb_witnesses.clear()
         self.thumb_evidence = self.missing_image_frames = 0
         self.pending.fill(False)
@@ -662,6 +674,7 @@ class HandShape:
 
     def update(self, points, observation, wrist_rotation=None):
         self.current_tip_evidence.fill(False)
+        self.fist_thumb = False
         candidate, to_reference = self.register(points)
         displacement = candidate[CHAINS[:,1:]]-self.held[CHAINS[:,1:]]
         movement = np.linalg.norm(displacement, axis=2)
@@ -711,6 +724,17 @@ class HandShape:
             if primary_fist or primary_reopen:
                 supported[:4] = True
                 whole_fist |= primary_fist
+            # Observe thumb opposition itself as the three long fingers close.
+            # A short thumb-to-knuckle distance alone could result from moving
+            # the long fingers towards an entirely stationary thumb.
+            knuckles = candidate[HUMAN[:3, 1:3]]
+            distances = np.linalg.norm(knuckles-candidate[4], axis=2)
+            nearest = np.unravel_index(np.argmin(distances), distances.shape)
+            thumb_approach = np.linalg.norm(knuckles[nearest]-self.reference[4])-distances[nearest]
+            self.fist_thumb = bool((whole_fist or primary_fist) and not auxiliary_open and
+                                   distances[nearest] < .58*self.width and thumb_approach > .09*self.width)
+            if self.fist_thumb:
+                supported[3] = True
             thumb_evidence = self.thumb_motion_support(signatures if image_valid else None, wrist_rotation)
             supported[3] |= thumb_evidence and (image_valid or float(observation.get("confidence", 0.)) >= .65)
             if image_valid and signatures is not None and self.open_signatures is not None:
@@ -779,6 +803,7 @@ class HandShape:
             # measured live rate. Single-estimator and partial changes retain
             # their temporal confirmation, as do the turn/visibility gates above.
             confirmed = changed & ((self.pending & (agreement > 0)) | paired | independently_closed)
+            confirmed[3] |= self.fist_thumb and changed[3]
             self.pending = changed
             self.pending_displacement = displacement
             changed = confirmed

@@ -1,4 +1,4 @@
-"""Identify an isolated pinch viewed from the little-finger side of a calibrated left hand."""
+"""Identify an isolated pinch from measured fingertips on either side of the hand."""
 from collections import deque
 import json
 from pathlib import Path
@@ -59,8 +59,11 @@ class SidePinchIdentity:
         self.unresolved = 0
         self.contact_pixel = None
         self.evaluating_single_pair = False
+        self.radial_patch = None
+        self.patch_time = None
+        self.pending_partner = None
 
-    def match(self, points, rotation, observation):
+    def match(self, points, rotation, observation, capture=None):
         rotation = np.asarray(rotation, dtype=float)
         if (rotation.size != 9 or not np.isfinite(rotation).all() or
                 float(observation.get('confidence', 0.)) < .65):
@@ -82,9 +85,14 @@ class SidePinchIdentity:
         basis = np.column_stack((cross, forward, np.cross(cross, forward)))
         camera = rotation.reshape(3, 3) @ basis
         frontal = abs(camera[2, 0]) < .65 and abs(camera[2, 2]) > .65
-        if not frontal and camera[2, 0] < .75:
+        if not frontal and abs(camera[2, 0]) < .75:
             self.interrupt()
             return None
+        local = (points-points[PALM].mean(axis=0)) @ basis / width
+        if camera[2, 0] < -.75 and self.ready.all():
+            return self.thumb_side(local, camera, width, observation, capture)
+        if self.radial_patch is not None:
+            self.interrupt()
         auxiliary = visible_pair(observation, 'image_landmarks_px', 'surface_depths_m')
         primary = visible_pair(observation, 'primary_image_landmarks_px', 'primary_surface_depths_m')
         views = [view for view in (auxiliary, primary) if view is not None]
@@ -93,7 +101,6 @@ class SidePinchIdentity:
             return None
         measured = [(xy, d, s) for xy, d, s in views if np.isfinite(d[[4, TIPS[s]]]).all()
                     and abs(d[4]-d[TIPS[s]]) < .018]
-        local = (points-points[PALM].mean(axis=0)) @ basis / width
         gaps = np.linalg.norm(local[TIPS]-local[4], axis=1)
         source, next_digit = np.argsort(gaps)[:2]
         if source == 3 or np.count_nonzero(gaps < .67) > 1:
@@ -134,8 +141,8 @@ class SidePinchIdentity:
             return None
         projected = self.references @ camera.T
         palm = (local @ camera.T)[PALM, :2]
-        errors = [self.view_errors(xy, depth, digit, width, palm, projected) for xy, depth, digit in views]
-        usable = [error for error in errors if error is not None]
+        view_costs = [self.view_errors(xy, depth, digit, width, palm, projected) for xy, depth, digit in views]
+        usable = [error for error in view_costs if error is not None]
         if not usable:
             self.interrupt()
             self.evaluating_single_pair = True
@@ -149,8 +156,24 @@ class SidePinchIdentity:
         columns = np.arange(3)
         clear = errors[order[1], columns]-errors[order[0], columns] > .06
         votes = np.bincount(order[0, clear], minlength=3)
+        # Both views project into the same RGB frame. When they disagree on
+        # names, averaging their relabeled digit costs can cancel a measured
+        # primary pair. Confirm its native geometry across consecutive frames.
+        corroborated = False
+        if primary is not None and primary[2] == source and gaps[source] < .60:
+            xy, d, native = primary
+            if np.isfinite(d[[4, TIPS[native]]]).all() and abs(d[4]-d[TIPS[native]]) < .018:
+                native_errors = view_costs[-1]
+                if native_errors is not None:
+                    cues = (native_errors[:, 0].argmin(), native_errors[:, 1].argmin(), thumb_error.argmin())
+                    corroborated = cues.count(source) >= 2
+        repeated = corroborated and self.pending_partner == source
+        self.pending_partner = int(source) if corroborated else None
         if votes.max() >= 2:
             self.partner = int(np.argmax(votes))
+            self.unresolved = 0
+        elif repeated:
+            self.partner = int(source)
             self.unresolved = 0
         elif (self.partner is None and clear[2] and order[0, 2] == source and
               gaps[source] < .32 and all(s == source for _, _, s in views)):
@@ -168,6 +191,64 @@ class SidePinchIdentity:
         if self.partner is not None:
             self.contact_pixel = center
         return (int(source), self.partner) if self.partner is not None else None
+
+    def thumb_side(self, local, camera, width, observation, capture):
+        """Acquire on an isolated RGB-D pair. Recheck its moving joints through tip occlusion."""
+        xy = np.asarray(observation.get('primary_image_landmarks_px'), dtype=float)
+        depth = np.asarray(observation.get('primary_surface_depths_m'), dtype=float)
+        if (xy.shape != (21, 2) or depth.shape != (21,) or not np.isfinite(xy).all()
+                or not np.isfinite(depth[4])):
+            self.interrupt()
+            return None
+        gap = np.linalg.norm(local[TIPS]-local[4], axis=1)
+        digit, next_digit = np.argsort(gap)[:2]
+        size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
+        pixel_rays = (xy-xy[4])/size
+        image = np.linalg.norm(pixel_rays[TIPS], axis=1)
+        dz = depth-depth[4]
+        center = (xy[4]-xy[0])/size
+        knuckles = np.linalg.norm(pixel_rays[ROOTS[digit]+np.array([1, 2])], axis=1)
+        is_tip = knuckles.min() >= .25 or knuckles.min()+.06 >= image[digit]
+        acquire = (digit < 3 and is_tip and gap[digit] < .60 and gap[next_digit]-gap[digit] > .20
+                   and image[digit] < .32 and np.min(np.delete(image, digit))-image[digit] > .10
+                   and np.isfinite(dz[TIPS[digit]]) and abs(dz[TIPS[digit]]) < .016)
+        if acquire:
+            projected = self.references @ camera.T
+            palm = (local @ camera.T)[PALM, :2]
+            errors = self.view_errors(xy, depth, digit, width, palm, projected)
+            if errors is not None:
+                thumb = np.linalg.norm(self.references[:, 4]-local[4], axis=1)
+                cues = (errors[:, 0].argmin(), errors[:, 1].argmin(), thumb.argmin())
+                if cues.count(digit) >= 2:
+                    joints = ROOTS[digit]+np.array([1, 2])
+                    self.radial_patch = (pixel_rays[joints].copy(), dz[joints].copy(), center.copy())
+                    self.partner, self.patch_time = int(digit), capture
+                    self.evaluating_single_pair = True
+                    return self.partner, self.partner
+        # A knuckle becoming the closest point in the reconstruction does not
+        # release a measured pair. Compare the same knuckles, at the same
+        # measured depths, to their positions when that pair was established.
+        if self.radial_patch is not None and self.partner is not None:
+            partner = self.partner
+            joints = ROOTS[partner]+np.array([1, 2])
+            tip = TIPS[partner]
+            old_rays, old_dz, old_center = self.radial_patch
+            bone = np.linalg.norm(local[tip]-local[tip-1])
+            depth_change = np.nan_to_num(np.abs(dz[joints]-old_dz), nan=np.inf)
+            matches = ((np.linalg.norm(pixel_rays[joints]-old_rays, axis=1) < bone)
+                       & (depth_change < .010))
+            same_thumb = np.linalg.norm(center-old_center) < .15
+            still_close = (image[partner] < 2*bone and gap[partner] < 1.10 and
+                           (not np.isfinite(dz[tip]) or abs(dz[tip]) < .020))
+            if same_thumb and still_close:
+                if matches.all():
+                    self.patch_time = capture
+                    return partner, partner
+                if (matches.any() and capture is not None and self.patch_time is not None
+                        and 0 <= capture-self.patch_time <= .20):
+                    return partner, partner
+        self.interrupt()
+        return None
 
     @staticmethod
     def view_errors(xy, depth, bent, width, palm, projected):

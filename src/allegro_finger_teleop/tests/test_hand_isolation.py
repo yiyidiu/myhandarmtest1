@@ -160,6 +160,21 @@ class HandIsolation(unittest.TestCase):
             self.assertIsNone(tracker.match(self.open, side, observation(self.open, side)))
             self.assertIsNone(tracker.partner)
 
+        # On the other side only the native projection may distinguish the
+        # bent finger. Missing tip depth may retain but never acquire a pair.
+        thumb_side = np.diag([-1., 1., -1.]) @ side
+        for f in (1, 2, 0):
+            pose = poses[f]
+            obs = observation(pose, thumb_side)
+            partial = dict(obs, image_landmarks_px=None, surface_depths_m=None)
+            depth = np.array(partial['primary_surface_depths_m'])
+            depth[HUMAN[f, -1]] = np.nan
+            missing_tip = dict(partial, primary_surface_depths_m=depth)
+            self.assertIsNone(tracker.match(pose, thumb_side, missing_tip, 1.))
+            self.assertEqual(tracker.match(pose, thumb_side, partial, 1.1), (f, f))
+            self.assertEqual(tracker.match(pose, thumb_side, missing_tip, 1.2), (f, f))
+            self.assertIsNone(tracker.match(self.open, thumb_side, observation(self.open, thumb_side), 1.3))
+
     def test_fist_survives_view_deformation_but_can_open_a_digit_while_turning(self):
         from test_fingertip_graph import folded_fist
         from test_wrist_hand import long_hand

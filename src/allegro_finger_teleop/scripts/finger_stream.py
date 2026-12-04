@@ -179,7 +179,7 @@ class FingerStream:
             shape = self.shape.update(points, observation, rotation)
             observed, separated, only = self.shape.observed_tip, self.shape.separated_tip, self.shape.edge_on
             previous_partner = self.side_pinch.partner
-            pair = self.side_pinch.match(points, rotation, observation)
+            pair = self.side_pinch.match(points, rotation, observation, capture)
             if pair is not None:
                 source, partner = pair
                 # Rebind the currently measured bend to its own knuckle. Do
@@ -197,7 +197,8 @@ class FingerStream:
                 # An unresolved silhouette is not a new index contact. Keep the
                 # continuous shape tasks, including opening, active meanwhile.
                 observed, only = np.zeros(3, dtype=bool), True
-            filtered = self.thumb_filter.update(shape, dt)
+            direct_thumb = self.shape.fist_thumb and pair is None and not observed.any()
+            filtered = self.thumb_filter.update(shape, dt, direct=direct_thumb)
             # Gazebo effort feedback can overshoot a stop by a few microradians.
             # Do not seed the smoothing state outside the URDF command bounds:
             # it would converge from outside and reject every whole-hand frame.
@@ -205,7 +206,8 @@ class FingerStream:
                         if resuming else self.q)
             prior_goal = previous if resuming or self.last_hand_goal is None else self.last_hand_goal
             goal = self.retargeter.step(filtered, prior_goal, dt, measured=measured,
-                                        observed_tip=observed, separated_tip=separated, retained_only=only)
+                                        observed_tip=observed, separated_tip=separated, retained_only=only,
+                                        approach_digit=pair[1] if pair is not None and self.object_pinch is None else None)
             if self.object_pinch is not None:
                 if resuming or self.last_hand_goal is None:
                     self.object_pinch.partners = ()
@@ -225,6 +227,8 @@ class FingerStream:
                     # Filtering that limited step again slowed short changes of partner.
                     participants = np.unique([source, partner, 3])
                     averaged.reshape(4, 4)[participants] = goal.reshape(4, 4)[participants]
+                elif direct_thumb:
+                    averaged[12:] = goal[12:]
             limit = self.model.speed*dt
             self.q = np.clip(averaged, np.maximum(self.model.lower, previous-limit),
                              np.minimum(self.model.upper, previous+limit))

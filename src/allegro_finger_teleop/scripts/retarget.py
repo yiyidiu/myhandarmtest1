@@ -163,8 +163,11 @@ class ThumbFilter:
     def __init__(self, reference):
         self.thumb = reference[1:5].copy()
 
-    def update(self, points, dt):
+    def update(self, points, dt, direct=False):
         thumb = points[1:5]
+        if direct:
+            self.thumb = thumb.copy()
+            return points
         # Both the basal segment and the tip can initiate a motion.
         speed = np.max(np.linalg.norm(thumb-self.thumb, axis=1)) / dt
         motion = np.clip((speed-.025)/.18, 0, 1)
@@ -228,6 +231,7 @@ class Retargeter:
         robot_across = skeleton[2,1]-skeleton[0,1]
         self.human_across = human_across / np.dot(human_across, human_across)
         self.robot_across = unit(robot_across)
+        self.palm_outward = unit(np.cross(robot_across, skeleton[1,4]-skeleton[1,1]))
         self.robot_palm_width = np.linalg.norm(robot_across)
         self.middle_human_open = reference[HUMAN_MIDDLE]
         self.middle_robot_open = skeleton[ROWS, ROBOT_MIDDLE]
@@ -448,7 +452,8 @@ class Retargeter:
         hold_weight = np.repeat((hold_count>0)*holding_weight, 4)
         return clearance_gain, hold_q.ravel(), hold_weight
 
-    def step(self, points, previous, dt, measured=None, observed_tip=None, separated_tip=None, retained_only=False):
+    def step(self, points, previous, dt, measured=None, observed_tip=None, separated_tip=None, retained_only=False,
+             approach_digit=None):
         if not np.isfinite(dt) or dt <= 0:
             raise ValueError("dt must be positive")
         old_contacts = self.contacts
@@ -572,6 +577,7 @@ class Retargeter:
             np.linalg.norm(local[HUMAN[:3, 3]]-local[HUMAN[:3, 0]], axis=1)-self.human_open_reach)
         reach_weight = CLOSURE_DISTANCE_WEIGHT*(1-pinch)
         thumb_rest = None
+        thumb_outside = None
         if self.power_grasp and not self.contacts:
             distances = np.linalg.norm(local[HUMAN[:3, 1:3]]-local[4], axis=2)
             f, s = np.unravel_index(np.argmin(distances), distances.shape)
@@ -587,16 +593,29 @@ class Retargeter:
                 rest_weight = THUMB_REST_WEIGHT*amount*amount*(3.-2.*amount)
                 feedback = previous if measured is None else measured
                 actual = model.kinematics(feedback)[0]
-                closure_error = (np.linalg.norm(actual[f, 4]-actual[f, 1])-reach_goal[f])/self.open_reach[f]
-                # Let the long finger reach its curl before resting the thumb
-                # across it. Using the commanded knuckle alone can put the
-                # thumb in the still-moving finger's path and jam both digits.
-                rest_weight *= np.clip((.12-closure_error)/.08, 0., 1.)
-                # Follow the already commanded knuckle. This objective moves
-                # the thumb; it must not reopen the curled finger to meet it.
+                closure = np.linalg.norm(actual[:3, 4]-actual[:3, 1], axis=1)
+                remaining = (closure-reach_goal)/self.open_reach
+                guided = measured is not None and observed_tip is not None
+                # Once all long fingers have passed the thumb, return to the
+                # usual knuckle contact instead of parking outside the fist.
+                error = max(remaining) if guided else remaining[f]
+                settled = np.clip((.12-error)/.08, 0., 1.)
                 rest_anchor = model.kinematics(previous)[0][f, site+1]
                 rest_radius = model.pad_radii[3]+model.knuckle_radii[f, site]+.001
-                thumb_rest = (rest_anchor, rest_radius, rest_weight)
+                thumb_rest = (rest_anchor, rest_radius, rest_weight*settled)
+                if guided and settled < 1.:
+                    # Choose the outer side of the finger sweep. A distance
+                    # to the knuckle alone also admits an obstructing inner solution.
+                    curled = np.array(measured, copy=True)
+                    curled[self.angle_indices[:9]] = angle_target[:9]
+                    future = model.kinematics(curled)[0]
+                    halfway = model.kinematics((measured+curled)*.5)[0]
+                    resting_knuckle = settled*rest_anchor+(1.-settled)*future[f,site+1]
+                    outside = resting_knuckle + self.palm_outward*rest_radius
+                    sweep = np.stack((actual[:3,2:5], halfway[:3,2:5], future[:3,2:5]))
+                    clearance = np.max(sweep @ self.palm_outward)+model.pad_radii[3]+max(model.pad_radii[:3])+.002
+                    outside += self.palm_outward*max(0., clearance-outside @ self.palm_outward)
+                    thumb_outside = (outside, rest_weight*(1.-settled))
                 self.thumb_rest_site = (f, site)
             else:
                 self.thumb_rest_site = None
@@ -660,6 +679,10 @@ class Retargeter:
                 length = max(np.linalg.norm(ray), 1e-8)
                 residuals.append(np.array([rest_weight*(length-rest_radius)]))
                 jacobians.append(rest_weight*(ray @ jac[3]/length)[None, :])
+            if thumb_outside is not None:
+                outside, weight = thumb_outside
+                residuals.append(weight*(tips[3]-outside))
+                jacobians.append(weight*jac[3])
             if observed_tip is not None and across_weight > 0.:
                 residuals.append(np.atleast_1d(across_weight*((tips[3]-self.robot_open[3])@self.robot_across-across_goal)))
                 jacobians.append(across_weight*(self.robot_across @ jac[3])[None, :])
@@ -695,4 +718,29 @@ class Retargeter:
                     solved = alternate
         if not np.isfinite(solved.x).all():
             raise ValueError("non-finite Allegro solution")
-        return np.clip(solved.x, lo, hi)
+        goal = np.clip(solved.x, lo, hi)
+        if approach_digit is not None and self.contacts == ((approach_digit, 3),):
+            goal = self.approach_pads(goal, approach_digit, lo, hi)
+        return goal
+
+    def approach_pads(self, goal, digit, lower, upper):
+        """Use the remaining motion allowed this frame to close a verified pad pair."""
+        skeleton, _, jac, _ = self.model.kinematics(goal)
+        ray = skeleton[digit, 4]-skeleton[3, 4]
+        distance = np.linalg.norm(ray)
+        pad_span = self.model.pad_radii[digit]+self.model.pad_radii[3]
+        gap = distance-pad_span
+        if gap <= .007:
+            return goal
+        indices = np.r_[4*digit:4*digit+4, 12:16]
+        slope = (ray/distance) @ np.hstack((jac[digit], -jac[3]))
+        low, high = lower[indices]-goal[indices], upper[indices]-goal[indices]
+        free = (np.where(slope > 0., -low, high) > 1e-6) & (np.abs(slope) > 1e-5)
+        if not free.any():
+            return goal
+        candidate = goal.copy()
+        step = -slope*gap/max(slope[free] @ slope[free], 1e-8)
+        candidate[indices] += np.clip(step, low, high)
+        reached = self.model.kinematics(candidate)[0]
+        remaining = np.linalg.norm(reached[digit, 4]-reached[3, 4])-pad_span
+        return candidate if 0. <= remaining < gap-.001 else goal

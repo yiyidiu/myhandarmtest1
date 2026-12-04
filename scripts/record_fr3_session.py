@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Record the desktop, camera streams and ROS control path in one session."""
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -13,6 +14,38 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 STOP_FREE_BYTES = 302 * 1024**3
+
+
+def recording_budget(parent, mode, env):
+    """Budget peak disk usage before opening the desktop recorder or starting ROS."""
+    minutes = float(env.get('FR3_RECORD_BUDGET_MINUTES', '2'))
+    if not math.isfinite(minutes) or minutes <= 0:
+        raise ValueError('FR3_RECORD_BUDGET_MINUTES 需要是大于零的有限分钟数。')
+    rgbd = mode == 'live' and env.get('FR3_RECORD_RGBD') == 'true'
+    snapshots = mode == 'live' and env.get('FR3_RECORD_OBSERVATIONS') == 'true'
+    resolution = env.get('TELEOP_CAMERA_RESOLUTION', '640x480')
+    rates = []
+    for path in sorted(parent.glob('*/session.json'), reverse=True):
+        try:
+            previous = read_summary(path)
+            if (previous.get('mode') != mode or not previous.get('recording_complete') or
+                    previous.get('record_rgbd') != rgbd or previous.get('record_observations', False) != snapshots or
+                    previous.get('camera_resolution') != resolution):
+                continue
+            duration = previous['ended_unix_s']-previous['started_unix_s']
+            if duration >= 30:
+                size = sum(p.stat().st_size for p in path.parent.rglob('*') if p.is_file())
+                rates.append(size/duration)
+            if len(rates) == 3:
+                break
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+    fallback = 3*1024**2
+    if rgbd:
+        width, height = map(int, resolution.split('x'))
+        fallback += width*height*5*30
+    rate = 1.25*max(rates) if rates else fallback
+    return minutes, math.ceil(rate*60*minutes)
 
 
 def stop(process):
@@ -94,8 +127,19 @@ def main():
     mode, *launch = sys.argv[1:]
     parent = Path(os.environ.get('FR3_RECORDING_ROOT', Path.home() / 'handarm/results/fr3-teleop-recordings')).expanduser().resolve()
     parent.mkdir(exist_ok=True, parents=True)
-    if shutil.disk_usage(parent).free < STOP_FREE_BYTES:
-        raise RuntimeError('录制未启动：可用空间低于 302 GiB，需为你保留至少 300 GiB。')
+    try:
+        minutes, budget = recording_budget(parent, mode, os.environ)
+    except ValueError as exc:
+        print('录制未启动。' + str(exc), file=sys.stderr)
+        return 2
+    free_start = shutil.disk_usage(parent).free
+    available = max(0, free_start-STOP_FREE_BYTES)/1024**3
+    if free_start < STOP_FREE_BYTES+budget:
+        print('录制未启动。302 GiB 停录线以上可用 %.2f GiB，本次计划 %.1f 分钟预计需要 %.2f GiB。'
+              % (available, minutes, budget/1024**3), file=sys.stderr)
+        return 2
+    print('302 GiB 停录线以上可用 %.2f GiB，本次按 %.1f 分钟预估 %.2f GiB，可手动结束或继续录制。'
+          % (available, minutes, budget/1024**3), flush=True)
     profile_path = os.environ.get('FR3_PINCH_PROFILE')
     profile = Path(profile_path).expanduser().read_bytes() if profile_path else None
     directory = Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S-'), dir=parent))
@@ -131,6 +175,8 @@ def main():
         'record_observations': record_observations,
         'pinch_profile': 'left-pinch.json' if profile is not None else None,
         'camera_resolution': env.get('TELEOP_CAMERA_RESOLUTION', '640x480'),
+        'free_start_bytes': free_start, 'stop_reserve_bytes': STOP_FREE_BYTES,
+        'budget_minutes': minutes, 'budget_bytes': budget,
         'started_unix_s': time.time(),
     }
 
@@ -154,6 +200,7 @@ def main():
         while robot.poll() is None:
             if shutil.disk_usage(parent).free < STOP_FREE_BYTES:
                 result['stopped_for_disk_reserve'] = True
+                result['stop_reason'] = 'disk_reserve'
                 print('已达到磁盘预留线，正在结束运行并保存视频。', flush=True)
                 break
             if clock.poll() is not None:
@@ -164,7 +211,13 @@ def main():
         if robot.returncode:
             raise RuntimeError('ROS 启动程序退出，状态码 ' + str(robot.returncode))
     except KeyboardInterrupt:
-        pass
+        result['stop_reason'] = 'interrupt'
+    except (OSError, RuntimeError) as exc:
+        result['stop_reason'] = 'recording_error'
+        result['error'] = str(exc)
+        raise
+    else:
+        result.setdefault('stop_reason', 'launch_finished')
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -172,9 +225,14 @@ def main():
         stop(clock)
         stop(screen)
         result['ended_unix_s'] = time.time()
+        result['free_end_bytes'] = shutil.disk_usage(parent).free
         inspect_recording(directory, result)
         (directory / 'session.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+        if result.get('stopped_for_disk_reserve'):
+            print('录制因磁盘达到 302 GiB 停录线而提前结束。', flush=True)
         print('录制已保存。' if result['recording_complete'] else '本次录制有缺项，详见 session.json。', directory, flush=True)
+    if result.get('stopped_for_disk_reserve'):
+        return 2
     return 0 if result['recording_complete'] else 1
 
 

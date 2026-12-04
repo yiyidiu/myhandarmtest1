@@ -83,19 +83,30 @@ def finger_surface_depths(pixels, raw_depth, depth_scale, wrist_z):
 
 
 def sample_surface_depths(xy, raw_depth, depth_scale, wrist_z):
-    h,w = raw_depth.shape
-    depths = []
-    for u,v in np.rint(xy).astype(int):
-        value = None
-        if 2 <= u < w-2 and 2 <= v < h-2:
-            patch = raw_depth[v-2:v+3,u-2:u+3]*depth_scale
-            near = patch[(patch > .1) & (np.abs(patch-wrist_z) < .17)]
-            if len(near) >= 13:
-                low,median,high = np.percentile(near,[20,50,80])
-                if high-low < .016:
-                    value = float(median)
-        depths.append(value)
-    return depths
+    h, w = raw_depth.shape
+    uv = np.rint(xy).astype(int)
+    if uv.size == 0:
+        return []
+    inside = (uv[:, 0] >= 2) & (uv[:, 0] < w-2) & (uv[:, 1] >= 2) & (uv[:, 1] < h-2)
+    result = np.full(len(uv), None, dtype=object)
+    pixels = uv[inside]
+    offsets = np.arange(-2, 3)
+    patches = raw_depth[pixels[:, 1, None, None]+offsets[None, :, None],
+                        pixels[:, 0, None, None]+offsets[None, None, :]].reshape(len(pixels), 25)*depth_scale
+    near = (patches > .1) & (np.abs(patches-wrist_z) < .17)
+    counts = near.sum(axis=1)
+    valid = counts >= 13
+    if np.any(valid):
+        ordered = np.sort(np.where(near[valid], patches[valid], np.inf), axis=1)
+        # Exact linear percentiles of the valid samples in each 5x5 patch.
+        rank = (counts[valid, None]-1)*np.array([.20, .50, .80])
+        low = rank.astype(int)
+        row = np.arange(len(ordered))[:, None]
+        a, b = ordered[row, low], ordered[row, np.ceil(rank).astype(int)]
+        q20, median, q80 = (a+(rank-low)*(b-a)).T
+        uniform = q80-q20 < .016
+        result[np.flatnonzero(inside)[valid][uniform]] = median[uniform]
+    return result.tolist()
 
 
 @dataclass(frozen=True)
