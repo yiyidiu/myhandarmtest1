@@ -204,6 +204,7 @@ class Retargeter:
         self.power_grasp = False
         self.observed_sweep = 0.0
         self.thumb_rest_site = None
+        self.settled_thumb = None
         skeleton, robot_dirs, _, _ = model.kinematics(self.open_q)
         self.robot_open = skeleton[:, 4]
         self.wrist_open = self.robot_open + model.tcp
@@ -453,7 +454,7 @@ class Retargeter:
         return clearance_gain, hold_q.ravel(), hold_weight
 
     def step(self, points, previous, dt, measured=None, observed_tip=None, separated_tip=None, retained_only=False,
-             approach_digit=None):
+             approach_digit=None, stationary_pair=False):
         if not np.isfinite(dt) or dt <= 0:
             raise ValueError("dt must be positive")
         old_contacts = self.contacts
@@ -578,6 +579,7 @@ class Retargeter:
         reach_weight = CLOSURE_DISTANCE_WEIGHT*(1-pinch)
         thumb_rest = None
         thumb_outside = None
+        fist_shape = None
         if self.power_grasp and not self.contacts:
             distances = np.linalg.norm(local[HUMAN[:3, 1:3]]-local[4], axis=2)
             f, s = np.unravel_index(np.argmin(distances), distances.shape)
@@ -600,6 +602,9 @@ class Retargeter:
                 # usual knuckle contact instead of parking outside the fist.
                 error = max(remaining) if guided else remaining[f]
                 settled = np.clip((.12-error)/.08, 0., 1.)
+                if guided:
+                    knuckle = local[HUMAN[f, site]]
+                    fist_shape = np.vstack((local[1:5]-knuckle, knuckle))
                 rest_anchor = model.kinematics(previous)[0][f, site+1]
                 rest_radius = model.pad_radii[3]+model.knuckle_radii[f, site]+.001
                 thumb_rest = (rest_anchor, rest_radius, rest_weight*settled)
@@ -719,17 +724,47 @@ class Retargeter:
         if not np.isfinite(solved.x).all():
             raise ValueError("non-finite Allegro solution")
         goal = np.clip(solved.x, lo, hi)
+        if fist_shape is None:
+            self.settled_thumb = None
+        else:
+            # Once the real thumb has arrived, tracking a few millimetres of
+            # reconstruction noise makes it roll back and forth on the fist.
+            # Compare against the acquired pose so slow deliberate motion can exit.
+            if self.settled_thumb is not None:
+                saved_site, reference, angles = self.settled_thumb
+                drift = np.max(np.linalg.norm(fist_shape-reference, axis=1))
+                if saved_site == self.thumb_rest_site and drift*self.scale[3] <= model.pad_radii[3]:
+                    goal[12:] = np.clip(angles, lo[12:], hi[12:])
+                else:
+                    self.settled_thumb = None
+            if self.settled_thumb is None and settled >= .90:
+                target_pad = model.kinematics(solved.x)[0][3, 4]
+                gap = np.linalg.norm(target_pad-rest_anchor)-rest_radius
+                if gap <= model.pad_radii[3] and np.linalg.norm(target_pad-actual[3, 4]) <= model.pad_radii[3]:
+                    self.settled_thumb = (self.thumb_rest_site, fist_shape, solved.x[12:].copy())
         if approach_digit is not None and self.contacts == ((approach_digit, 3),):
-            goal = self.approach_pads(goal, approach_digit, lo, hi)
+            loaded = None
+            if stationary_pair and feedback is not None and old_contacts == self.contacts:
+                pad_span = model.pad_radii[approach_digit]+model.pad_radii[3]
+                if (np.linalg.norm(requested[approach_digit, 4]-requested[3, 4]) <= pad_span and
+                        np.linalg.norm(feedback[approach_digit, 4]-feedback[3, 4]) <= pad_span+model.pad_radii[3]):
+                    loaded = previous
+            goal = self.approach_pads(goal, approach_digit, lo, hi, loaded)
         return goal
 
-    def approach_pads(self, goal, digit, lower, upper):
+    def approach_pads(self, goal, digit, lower, upper, loaded=None):
         """Use the remaining motion allowed this frame to close a verified pad pair."""
         skeleton, _, jac, _ = self.model.kinematics(goal)
         ray = skeleton[digit, 4]-skeleton[3, 4]
         distance = np.linalg.norm(ray)
         pad_span = self.model.pad_radii[digit]+self.model.pad_radii[3]
         gap = distance-pad_span
+        if loaded is not None and gap > .0008:
+            # A new IK posture can open the pads even as the first loaded
+            # command reaches them. Keep only that pair on the feasible target.
+            held = goal.reshape(4, 4).copy()
+            held[[digit, 3]] = loaded.reshape(4, 4)[[digit, 3]]
+            return held.ravel()
         if gap <= .007:
             return goal
         indices = np.r_[4*digit:4*digit+4, 12:16]

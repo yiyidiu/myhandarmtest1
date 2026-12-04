@@ -46,6 +46,24 @@ def visible_pair(observation, pixel_key, depth_key):
     return xy, depth, int(first)
 
 
+def contact_patch(view):
+    """Palm-scaled image offsets and measured depth offsets from the thumb."""
+    if view is None:
+        return None
+    xy, depth, source = view
+    scale = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
+    rays = np.column_stack(((xy-xy[4])/scale, depth-depth[4]))
+    joints = ROOTS[:, None]+np.arange(1, 4)
+    pair = rays[np.r_[0, 2, 3, joints[source]]]
+    return pair, np.delete(rays[joints], source, axis=0)
+
+
+def coherent_depth_motion(difference):
+    # Missing samples provide no evidence of movement along the viewing ray.
+    difference = np.where(np.isfinite(difference), difference, 0.)
+    return (np.sum(difference > .018, axis=-1) >= 2) | (np.sum(difference < -.018, axis=-1) >= 2)
+
+
 class SidePinchIdentity:
     """Use the selected operator profile, or learn references from clear frontal pairs after C."""
     def __init__(self, references=None):
@@ -62,6 +80,9 @@ class SidePinchIdentity:
         self.radial_patch = None
         self.patch_time = None
         self.pending_partner = None
+        self.contact_reference = None
+        self.same_pair_shape = False
+        self.same_free_shapes = False
 
     def match(self, points, rotation, observation, capture=None):
         rotation = np.asarray(rotation, dtype=float)
@@ -90,11 +111,60 @@ class SidePinchIdentity:
             return None
         local = (points-points[PALM].mean(axis=0)) @ basis / width
         if camera[2, 0] < -.75 and self.ready.all():
+            self.contact_reference = None
+            self.same_pair_shape = self.same_free_shapes = False
             return self.thumb_side(local, camera, width, observation, capture)
         if self.radial_patch is not None:
             self.interrupt()
         auxiliary = visible_pair(observation, 'image_landmarks_px', 'surface_depths_m')
         primary = visible_pair(observation, 'primary_image_landmarks_px', 'primary_surface_depths_m')
+        reference = self.contact_reference
+        estimate = self._identify(local, camera, width, frontal, auxiliary, primary)
+        self.same_pair_shape = self.same_free_shapes = False
+        if frontal or not self.ready.all():
+            return estimate
+        patches = tuple(contact_patch(view) for view in (auxiliary, primary))
+        # Keep a measured contact through a label swap only while the visible
+        # bent chain and thumb still occupy the original palm-relative position.
+        if reference is not None and (estimate is None or estimate[1] == reference[0][1]):
+            pair, old_patches, last_depth = reference
+            free_depth_motion = False
+            for old, new in zip(old_patches, patches):
+                if old is None or new is None:
+                    continue
+                shape, free = new
+                dz = shape[-1, 2]
+                measured = np.isfinite(dz) and abs(dz) < .018
+                brief_gap = (not np.isfinite(dz) and capture is not None and last_depth is not None
+                             and 0 <= capture-last_depth <= .12)
+                delta = shape-old[0]
+                if (np.max(np.linalg.norm(delta[:, :2], axis=1)) > .13 or
+                        coherent_depth_motion(delta[:, 2]) or not (measured or brief_gap)):
+                    continue
+                self.same_pair_shape = True
+                cost = np.linalg.norm(free[:, None, :, :2]-old[1][None, :, :, :2], axis=3).max(axis=2)
+                i, j = linear_sum_assignment(cost)
+                if cost[i, j].max() <= .15:
+                    self.same_free_shapes = True
+                    free_depth_motion |= bool(coherent_depth_motion(free[i, :, 2]-old[1][j, :, 2]).any())
+                if measured:
+                    last_depth = capture
+            if self.same_pair_shape:
+                self.same_free_shapes &= not free_depth_motion
+                self.partner = pair[1]
+                self.evaluating_single_pair = True
+                self.contact_reference = (pair, old_patches, last_depth)
+                return estimate if estimate is not None else pair
+        self.contact_reference = None
+        if estimate is not None and any(p is not None and abs(p[0][-1, 2]) < .018 for p in patches):
+            self.contact_reference = (estimate, patches, capture)
+        elif (reference is not None and capture is not None and reference[2] is not None
+              and capture-reference[2] > .12):
+            self.interrupt()
+            return None
+        return estimate
+
+    def _identify(self, local, camera, width, frontal, auxiliary, primary):
         views = [view for view in (auxiliary, primary) if view is not None]
         if not views:
             self.interrupt()

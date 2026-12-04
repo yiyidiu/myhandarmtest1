@@ -347,6 +347,21 @@ class FingertipGraphTest(unittest.TestCase):
         for q in (folded, extended):
             self.assertGreater((q[:12]-OPEN[:12]).reshape(3,4)[:,1:].min(), np.deg2rad(55))
 
+    def test_settled_fist_ignores_small_thumb_noise_and_opens_on_release(self):
+        fist = folded_fist()
+        q = np.array(OPEN)
+        observed = np.zeros(3, dtype=bool)
+        for _ in range(16):
+            q = self.mapping.step(fist, q, .06, measured=q, observed_tip=observed)
+        resting = q[12:].copy()
+        for noise in (.002, -.002):
+            moved = fist.copy()
+            moved[3:5, 1] += noise
+            q = self.mapping.step(moved, q, .06, measured=q, observed_tip=observed)
+            np.testing.assert_allclose(q[12:], resting, atol=1e-6)
+        q = self.mapping.step(self.open, q, .06, measured=q, observed_tip=observed)
+        self.assertGreater(np.max(np.abs(q[12:]-resting)), .1)
+
     def test_retained_pair_is_independent_of_other_fingers_and_releases(self):
         q = np.array(OPEN)
         still = retained_ring_pose()

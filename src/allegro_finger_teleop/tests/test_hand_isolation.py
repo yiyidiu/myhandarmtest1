@@ -156,7 +156,23 @@ class HandIsolation(unittest.TestCase):
             obs = observation(mislabeled, side)
             unknown = dict(obs, surface_depths_m=[None]*21, primary_surface_depths_m=[None]*21)
             self.assertIsNone(tracker.match(mislabeled, side, unknown))
-            self.assertEqual(tracker.match(mislabeled, side, obs), (0, f))
+            self.assertEqual(tracker.match(mislabeled, side, obs, 1.), (0, f))
+            # A second bent finger inferred in 3-D must not undo the same
+            # visible contact. A free finger may still move towards the lens.
+            ambiguous = mislabeled.copy()
+            width = np.linalg.norm(ambiguous[5]-ambiguous[17])
+            ambiguous[12] = ambiguous[4]+[.4*width, 0., 0.]
+            self.assertEqual(tracker.match(ambiguous, side, obs, 1.04), (0, f))
+            self.assertTrue(tracker.same_pair_shape and tracker.same_free_shapes)
+            shifted_depth = np.array(obs['surface_depths_m'])
+            shifted_depth[10:13] += .035
+            moving = dict(obs, surface_depths_m=shifted_depth, primary_surface_depths_m=shifted_depth)
+            self.assertEqual(tracker.match(ambiguous, side, moving, 1.08), (0, f))
+            self.assertTrue(tracker.same_pair_shape)
+            self.assertFalse(tracker.same_free_shapes)
+            self.assertEqual(tracker.match(ambiguous, side, unknown, 1.14), (0, f))
+            self.assertIsNone(tracker.match(ambiguous, side, unknown, 1.24))
+            self.assertEqual(tracker.match(mislabeled, side, obs, 1.28), (0, f))
             self.assertIsNone(tracker.match(self.open, side, observation(self.open, side)))
             self.assertIsNone(tracker.partner)
 
