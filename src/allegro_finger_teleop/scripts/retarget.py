@@ -744,38 +744,45 @@ class Retargeter:
                     self.settled_thumb = (self.thumb_rest_site, fist_shape, solved.x[12:].copy())
         if approach_digit is not None and self.contacts == ((approach_digit, 3),):
             loaded = None
+            preload = 0.
             if stationary_pair and feedback is not None and old_contacts == self.contacts:
                 pad_span = model.pad_radii[approach_digit]+model.pad_radii[3]
-                if (np.linalg.norm(requested[approach_digit, 4]-requested[3, 4]) <= pad_span and
-                        np.linalg.norm(feedback[approach_digit, 4]-feedback[3, 4]) <= pad_span+model.pad_radii[3]):
+                requested_gap = np.linalg.norm(requested[approach_digit, 4]-requested[3, 4])-pad_span
+                actual_gap = np.linalg.norm(feedback[approach_digit, 4]-feedback[3, 4])-pad_span
+                if requested_gap < .004 and actual_gap < pad_span:
                     loaded = previous
-            goal = self.approach_pads(goal, approach_digit, lo, hi, loaded)
+                    preload = .0009+np.clip(actual_gap-requested_gap, 0., .005)
+            goal = self.approach_pads(goal, approach_digit, lo, hi, loaded, preload)
         return goal
 
-    def approach_pads(self, goal, digit, lower, upper, loaded=None):
+    def approach_pads(self, goal, digit, lower, upper, loaded=None, preload=0.):
         """Use the remaining motion allowed this frame to close a verified pad pair."""
+        indices = np.r_[4*digit:4*digit+4, 12:16]
+        incoming = goal
+        if loaded is not None:
+            # The contact point is still in the same place on the human hand.
+            # Finish the last few millimetres along the pad normal instead of
+            # chasing a new tangential IK posture as the physical pads meet.
+            goal = goal.copy()
+            goal[indices] = loaded[indices]
         skeleton, _, jac, _ = self.model.kinematics(goal)
         ray = skeleton[digit, 4]-skeleton[3, 4]
         distance = np.linalg.norm(ray)
         pad_span = self.model.pad_radii[digit]+self.model.pad_radii[3]
         gap = distance-pad_span
-        if loaded is not None and gap > .0008:
-            # A new IK posture can open the pads even as the first loaded
-            # command reaches them. Keep only that pair on the feasible target.
-            held = goal.reshape(4, 4).copy()
-            held[[digit, 3]] = loaded.reshape(4, 4)[[digit, 3]]
-            return held.ravel()
-        if gap <= .007:
+        if (loaded is not None and gap <= -preload) or (loaded is None and gap <= .007):
             return goal
-        indices = np.r_[4*digit:4*digit+4, 12:16]
         slope = (ray/distance) @ np.hstack((jac[digit], -jac[3]))
         low, high = lower[indices]-goal[indices], upper[indices]-goal[indices]
         free = (np.where(slope > 0., -low, high) > 1e-6) & (np.abs(slope) > 1e-5)
+        fallback = incoming if loaded is not None and gap > 0. else goal
         if not free.any():
-            return goal
+            return fallback
         candidate = goal.copy()
-        step = -slope*gap/max(slope[free] @ slope[free], 1e-8)
+        step = -slope*(gap+preload)/max(slope[free] @ slope[free], 1e-8)
         candidate[indices] += np.clip(step, low, high)
         reached = self.model.kinematics(candidate)[0]
         remaining = np.linalg.norm(reached[digit, 4]-reached[3, 4])-pad_span
+        if loaded is not None:
+            return candidate if -preload-.0004 <= remaining < gap else fallback
         return candidate if 0. <= remaining < gap-.001 else goal

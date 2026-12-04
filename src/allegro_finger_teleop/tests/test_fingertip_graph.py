@@ -362,6 +362,25 @@ class FingertipGraphTest(unittest.TestCase):
         q = self.mapping.step(self.open, q, .06, measured=q, observed_tip=observed)
         self.assertGreater(np.max(np.abs(q[12:]-resting)), .1)
 
+    def test_stationary_pair_finishes_closing_at_the_same_location(self):
+        q = np.array(OPEN)
+        pose = opposition((0,))
+        for _ in range(16):
+            q = self.mapping.step(pose, q, .06, measured=q, observed_tip=np.array([True, False, False]),
+                                  retained_only=True, approach_digit=0)
+        near = q+.04*(np.asarray(OPEN)-q)
+        low = np.maximum(self.model.lower, near-self.model.speed*.06)
+        high = np.minimum(self.model.upper, near+self.model.speed*.06)
+        incoming = np.clip(near+.08, low, high)
+        actual = self.mapping.approach_pads(incoming, 0, low, high, near, .0009)
+        before = self.model.kinematics(near)[0][[0, 3], 4]
+        after = self.model.kinematics(actual)[0][[0, 3], 4]
+        span = self.model.pad_radii[[0, 3]].sum()
+        self.assertGreater(np.linalg.norm(before[0]-before[1]), span)
+        self.assertLess(np.linalg.norm(after[0]-after[1]), span)
+        self.assertLess(np.linalg.norm((after-before).mean(axis=0)), .003)
+        np.testing.assert_array_equal(actual[4:12], incoming[4:12])
+
     def test_retained_pair_is_independent_of_other_fingers_and_releases(self):
         q = np.array(OPEN)
         still = retained_ring_pose()
