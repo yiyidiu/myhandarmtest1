@@ -44,6 +44,7 @@ class FingerStream:
         self.object_pinch = object_pinch
         self.pinch_references = pinch_references
         self.side_pose = None
+        self.last_side_shape = None
         self.housing_guard = housing_guard
         self.middle_weights = middle_weights
         self.require_wrist_support = require_wrist_support
@@ -149,6 +150,7 @@ class FingerStream:
             self.shape = HandShape(reference, ref["hand_landmarks"], ref.get("measured_wrist_rotation_row_major"))
             self.side_pinch = SidePinchIdentity(self.pinch_references)
             self.side_pose = None
+            self.last_side_shape = None
             self.thumb_filter = ThumbFilter(reference)
             self.arm_map = None
             self.palm_support = None
@@ -170,6 +172,7 @@ class FingerStream:
             self.shape.interrupt()
             self.side_pinch.interrupt()
             self.side_pose = None
+            self.last_side_shape = None
             self.retargeter.settled_thumb = None
         commands = Commands(dt)
         reasons = []
@@ -195,7 +198,11 @@ class FingerStream:
                     bones = unit(np.diff(current[HUMAN[src]], axis=0))
                     shape[chain[1:]] = current[chain[0]] + np.cumsum(bones*self.shape.lengths[dest, :, None], axis=0)
                 shape[HUMAN[3]] = current[HUMAN[3]]
-                if self.side_pinch.same_pair_shape and self.side_pose is not None:
+                if self.side_pinch.partial_view and self.last_side_shape is not None:
+                    # A short loss of the pads can preserve their identity but
+                    # cannot establish a new articulation of a bystander.
+                    shape = self.last_side_shape.copy()
+                elif self.side_pinch.same_pair_shape and self.side_pose is not None:
                     digits = [0, 1, 2, 3] if self.side_pinch.same_free_shapes else [partner, 3]
                     shape[HUMAN[digits]] = self.side_pose[HUMAN[digits]]
                 else:
@@ -206,6 +213,7 @@ class FingerStream:
                 # An unresolved silhouette is not a new index contact. Keep the
                 # continuous shape tasks, including opening, active meanwhile.
                 observed, only = np.zeros(3, dtype=bool), True
+            self.last_side_shape = shape.copy() if pair is not None else None
             direct_thumb = self.shape.fist_thumb and pair is None and not observed.any()
             filtered = self.thumb_filter.update(shape, dt, direct=direct_thumb)
             # Gazebo effort feedback can overshoot a stop by a few microradians.

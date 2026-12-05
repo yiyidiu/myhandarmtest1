@@ -10,6 +10,8 @@ from scipy.optimize import linear_sum_assignment
 ROOTS = np.array([5, 9, 13, 17])
 TIPS = ROOTS + 3
 PALM = [0, 5, 9, 13, 17]
+VIEW_FIELDS = (('image_landmarks_px', 'surface_depths_m'),
+               ('primary_image_landmarks_px', 'primary_surface_depths_m'))
 PROFILE_FORMAT = 'left_pinch_palm_width_v1'
 
 
@@ -28,7 +30,7 @@ def load_pinch_profile(path):
     return references
 
 
-def visible_pair(observation, pixel_key, depth_key):
+def visible_pair(observation, pixel_key, depth_key, tracking=False):
     xy = np.asarray(observation.get(pixel_key), dtype=float)
     depth = np.asarray(observation.get(depth_key), dtype=float)
     if xy.shape != (21, 2) or depth.shape != (21,) or not np.isfinite(xy).all():
@@ -36,6 +38,9 @@ def visible_pair(observation, pixel_key, depth_key):
     size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
     gap = np.linalg.norm(xy[TIPS]-xy[4], axis=1)/size
     first, second = np.argsort(gap)[:2]
+    if tracking:
+        # Only a previously identified contact may use this partial view.
+        return (xy, depth, int(first)) if first < 3 and gap[first] < .60 else None
     if first == 3 or gap[first] >= .22 or gap[second]-gap[first] <= .15:
         return None
     # Exclude the thumb resting across a knuckle and tightly folded bystanders.
@@ -47,14 +52,14 @@ def visible_pair(observation, pixel_key, depth_key):
 
 
 def contact_patch(view):
-    """Palm-scaled image offsets and measured depth offsets from the thumb."""
+    """Palm-scaled image offsets, plus depth relative to the thumb and wrist."""
     if view is None:
         return None
     xy, depth, source = view
     scale = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
-    rays = np.column_stack(((xy-xy[4])/scale, depth-depth[4]))
+    rays = np.column_stack(((xy-xy[4])/scale, depth-depth[4], depth-depth[0]))
     joints = ROOTS[:, None]+np.arange(1, 4)
-    pair = rays[np.r_[0, 2, 3, joints[source]]]
+    pair = rays[np.r_[0, 2, 3, ROOTS[source], joints[source]]]
     return pair, np.delete(rays[joints], source, axis=0)
 
 
@@ -62,6 +67,45 @@ def coherent_depth_motion(difference):
     # Missing samples provide no evidence of movement along the viewing ray.
     difference = np.where(np.isfinite(difference), difference, 0.)
     return (np.sum(difference > .018, axis=-1) >= 2) | (np.sum(difference < -.018, axis=-1) >= 2)
+
+
+def tracked_contact(reference, current, recent):
+    """Return (consistent contact shape, supported by current depth)."""
+    delta = current-reference
+    motion = np.linalg.norm(delta[:, :2], axis=1)
+    dz = current[-1, 2]
+    if (coherent_depth_motion(delta[:, 2]) or coherent_depth_motion(delta[1:, 3])
+            or (np.isfinite(dz) and abs(dz) >= .018)):
+        return False, False
+    # MCP, PIP and DIP remain measurable even if the projected thumb tip
+    # misses the skin. Compare them relative to an independently sampled wrist.
+    by_wrist = np.nan_to_num(np.abs(delta[3:6, 3]), nan=np.inf) < .012
+    by_thumb = np.nan_to_num(np.abs(delta[4:6, 2]), nan=np.inf) < .012
+    tight = motion.max() <= .13
+    proximal = motion[:3].max() <= .13 and motion[4] <= .18
+    knuckles = by_thumb.all() or by_wrist.sum() >= 2
+    supported = (tight and np.isfinite(dz)) or (proximal and knuckles and motion[-1] <= .30)
+    bridge = (not np.isfinite(dz) and recent and proximal and
+              (by_thumb.any() or by_wrist.any() or motion[4:6].max() <= .15))
+    return supported or bridge, supported
+
+
+def joint_row_depth(views, projected, width, fallback):
+    """Compare PIP surface depths across the hand without an absolute palm anchor."""
+    pip = ROOTS+1
+    differences = []
+    for _, depth, bent in views:
+        free = np.delete(depth[pip], bent)
+        visible = free[np.isfinite(free)]
+        if len(visible) >= 2 and np.isfinite(depth[pip[bent]]):
+            differences.append((np.median(visible)-depth[pip[bent]])/width)
+    if not differences:
+        return fallback
+    expected = np.array([np.median(np.delete(pose[pip, 2], f))-pose[pip[f], 2]
+                         for f, pose in enumerate(projected)])
+    error = np.median(np.abs(np.asarray(differences)[:, None]-expected), axis=0)
+    first, second = np.argsort(error)[:2]
+    return error if error[second]-error[first] > .08 else fallback
 
 
 class SidePinchIdentity:
@@ -83,8 +127,10 @@ class SidePinchIdentity:
         self.contact_reference = None
         self.same_pair_shape = False
         self.same_free_shapes = False
+        self.partial_view = False
 
     def match(self, points, rotation, observation, capture=None):
+        self.partial_view = False
         rotation = np.asarray(rotation, dtype=float)
         if (rotation.size != 9 or not np.isfinite(rotation).all() or
                 float(observation.get('confidence', 0.)) < .65):
@@ -116,8 +162,7 @@ class SidePinchIdentity:
             return self.thumb_side(local, camera, width, observation, capture)
         if self.radial_patch is not None:
             self.interrupt()
-        auxiliary = visible_pair(observation, 'image_landmarks_px', 'surface_depths_m')
-        primary = visible_pair(observation, 'primary_image_landmarks_px', 'primary_surface_depths_m')
+        auxiliary, primary = (visible_pair(observation, *fields) for fields in VIEW_FIELDS)
         reference = self.contact_reference
         estimate = self._identify(local, camera, width, frontal, auxiliary, primary)
         self.same_pair_shape = self.same_free_shapes = False
@@ -126,38 +171,61 @@ class SidePinchIdentity:
         patches = tuple(contact_patch(view) for view in (auxiliary, primary))
         # Keep a measured contact through a label swap only while the visible
         # bent chain and thumb still occupy the original palm-relative position.
-        if reference is not None and (estimate is None or estimate[1] == reference[0][1]):
+        if reference is not None:
             pair, old_patches, last_depth = reference
             free_depth_motion = False
-            for old, new in zip(old_patches, patches):
-                if old is None or new is None:
+            depth_supported = False
+            for old, new, fields in zip(old_patches, patches, VIEW_FIELDS):
+                if old is None:
+                    continue
+                if new is None:
+                    new = contact_patch(visible_pair(observation, *fields, tracking=True))
+                if new is None:
                     continue
                 shape, free = new
-                dz = shape[-1, 2]
-                measured = np.isfinite(dz) and abs(dz) < .018
-                brief_gap = (not np.isfinite(dz) and capture is not None and last_depth is not None
-                             and 0 <= capture-last_depth <= .12)
-                delta = shape-old[0]
-                if (np.max(np.linalg.norm(delta[:, :2], axis=1)) > .13 or
-                        coherent_depth_motion(delta[:, 2]) or not (measured or brief_gap)):
+                recent = capture is not None and last_depth is not None and 0 <= capture-last_depth <= .12
+                consistent, supported = tracked_contact(old[0], shape, recent)
+                if not consistent:
                     continue
                 self.same_pair_shape = True
                 cost = np.linalg.norm(free[:, None, :, :2]-old[1][None, :, :, :2], axis=3).max(axis=2)
                 i, j = linear_sum_assignment(cost)
                 if cost[i, j].max() <= .15:
                     self.same_free_shapes = True
-                    free_depth_motion |= bool(coherent_depth_motion(free[i, :, 2]-old[1][j, :, 2]).any())
-                if measured:
+                    depth_delta = free[i, :, 2:]-old[1][j, :, 2:]
+                    thumb_relative, wrist_relative = depth_delta[:, :, 0], depth_delta[:, :, 1]
+                    observed = np.where(np.isfinite(thumb_relative), thumb_relative, wrist_relative)
+                    free_depth_motion |= bool(coherent_depth_motion(observed).any())
+                if supported:
+                    depth_supported = True
                     last_depth = capture
-            if self.same_pair_shape:
+            new_partner = estimate is not None and estimate[1] != pair[1]
+            if self.same_pair_shape and (depth_supported or not new_partner):
+                self.partial_view = not depth_supported
+                # The two estimators do not lose the same patches at the
+                # same time. Fill a missing depth once from a matching view.
+                for i, new in enumerate(patches):
+                    if new is None:
+                        continue
+                    gap = new[0][-1, 2]
+                    if np.isfinite(gap) and abs(gap) >= .018:
+                        continue
+                    old = old_patches[i]
+                    if old is None:
+                        if np.isfinite(gap):
+                            old_patches[i] = new
+                    elif np.max(np.linalg.norm(new[0][:, :2]-old[0][:, :2], axis=1)) <= .13:
+                        depths = old[0][:, 2:]
+                        np.copyto(depths, new[0][:, 2:], where=~np.isfinite(depths))
                 self.same_free_shapes &= not free_depth_motion
                 self.partner = pair[1]
                 self.evaluating_single_pair = True
                 self.contact_reference = (pair, old_patches, last_depth)
-                return estimate if estimate is not None else pair
+                return (estimate[0], pair[1]) if estimate is not None else pair
+            self.same_pair_shape = self.same_free_shapes = False
         self.contact_reference = None
         if estimate is not None and any(p is not None and abs(p[0][-1, 2]) < .018 for p in patches):
-            self.contact_reference = (estimate, patches, capture)
+            self.contact_reference = (estimate, list(patches), capture)
         elif (reference is not None and capture is not None and reference[2] is not None
               and capture-reference[2] > .12):
             self.interrupt()
@@ -218,6 +286,10 @@ class SidePinchIdentity:
             self.evaluating_single_pair = True
             return None
         free_error, depth_error = np.median(usable, axis=0).T
+        # An edge-on MCP pixel often samples the nearer side of the palm.
+        # Compare bones at the same joint level: their depth difference does
+        # not depend on the translation estimated from those occluded roots.
+        depth_error = joint_row_depth(views, projected, width, depth_error)
         thumb_error = np.linalg.norm(self.references[:, 4]-local[4], axis=1)
         # Silhouette of the remaining fingers, measured skin depths, and the
         # thumb's palm-local position each compare all three possible identities.

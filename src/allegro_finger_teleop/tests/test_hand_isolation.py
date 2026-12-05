@@ -127,6 +127,7 @@ class HandIsolation(unittest.TestCase):
 
     def test_little_side_recovers_a_permuted_finger_without_predicting_the_sequence(self):
         from side_pinch import SidePinchIdentity
+        from unittest.mock import patch
         tracker = SidePinchIdentity()
         across = self.open[5]-self.open[17]
         across /= np.linalg.norm(across)
@@ -157,6 +158,10 @@ class HandIsolation(unittest.TestCase):
             unknown = dict(obs, surface_depths_m=[None]*21, primary_surface_depths_m=[None]*21)
             self.assertIsNone(tracker.match(mislabeled, side, unknown))
             self.assertEqual(tracker.match(mislabeled, side, obs, 1.), (0, f))
+            # A different template label alone must not move a contact that
+            # is still visible at the same position and at the same depths.
+            with patch.object(tracker, '_identify', return_value=(0, (f+1) % 3)):
+                self.assertEqual(tracker.match(mislabeled, side, obs, 1.02), (0, f))
             # A second bent finger inferred in 3-D must not undo the same
             # visible contact. A free finger may still move towards the lens.
             ambiguous = mislabeled.copy()
@@ -173,8 +178,26 @@ class HandIsolation(unittest.TestCase):
             self.assertEqual(tracker.match(ambiguous, side, unknown, 1.14), (0, f))
             self.assertIsNone(tracker.match(ambiguous, side, unknown, 1.24))
             self.assertEqual(tracker.match(mislabeled, side, obs, 1.28), (0, f))
+            # The fingertip and the thumb can both lose depth while their
+            # proximal joints are still observable relative to the wrist.
+            wrist_depth = np.array(obs['surface_depths_m'])+.03
+            wrist_depth[[4, 8]] = np.nan
+            occluded = dict(obs, image_landmarks_px=None, surface_depths_m=None,
+                            primary_surface_depths_m=wrist_depth)
+            self.assertEqual(tracker.match(ambiguous, side, occluded, 1.45), (0, f))
+            self.assertFalse(tracker.partial_view)
+            free_moved = wrist_depth.copy()
+            free_moved[10:13] += .035
+            self.assertEqual(tracker.match(ambiguous, side, dict(occluded, primary_surface_depths_m=free_moved), 1.50), (0, f))
+            self.assertFalse(tracker.same_free_shapes)
             self.assertIsNone(tracker.match(self.open, side, observation(self.open, side)))
             self.assertIsNone(tracker.partner)
+
+        # A genuine switch can project to the same place on screen. The
+        # measured move from index to ring in depth must end the old hold.
+        for i, f in enumerate((0, 2, 1, 0)):
+            self.assertEqual(tracker.match(poses[f], side, observation(poses[f], side), 2.+.05*i), (f, f))
+        tracker.interrupt()
 
         # On the other side only the native projection may distinguish the
         # bent finger. Missing tip depth may retain but never acquire a pair.
@@ -190,6 +213,25 @@ class HandIsolation(unittest.TestCase):
             self.assertEqual(tracker.match(pose, thumb_side, partial, 1.1), (f, f))
             self.assertEqual(tracker.match(pose, thumb_side, missing_tip, 1.2), (f, f))
             self.assertIsNone(tracker.match(self.open, thumb_side, observation(self.open, thumb_side), 1.3))
+
+    def test_relative_pip_depth_distinguishes_a_visible_bend_with_occluded_roots(self):
+        from side_pinch import ROOTS, joint_row_depth
+        pip = ROOTS+1
+        projected = np.zeros((3,21,3))
+        for k in range(3):
+            projected[k,pip[k],2] = (.64, .28, -.22)[k]
+        # The image names the bent chain index, but its measured relation to
+        # the free PIPs matches the calibrated middle finger. Translation and
+        # the surface visible at the MCP pixels are irrelevant to this cue.
+        width = .070
+        fallback = np.array([0., 1., 2.])
+        for distance in (.55, .86):
+            d = np.full(21, np.nan)
+            d[ROOTS] = distance-.045
+            d[pip] = distance+width*np.array([.28, 0., 0., 0.])
+            self.assertEqual(joint_row_depth([(None, d, 0)], projected, width, fallback).argmin(), 1)
+            d[pip[2:]] = np.nan
+            np.testing.assert_array_equal(joint_row_depth([(None, d, 0)], projected, width, fallback), fallback)
 
     def test_fist_survives_view_deformation_but_can_open_a_digit_while_turning(self):
         from test_fingertip_graph import folded_fist
