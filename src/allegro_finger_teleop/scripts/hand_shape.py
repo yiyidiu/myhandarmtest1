@@ -772,7 +772,13 @@ class HandShape:
                     tips = HUMAN[:3, 3]
                     if (np.min(np.linalg.norm(xy[tips]-xy[4], axis=1)) > .45*size and
                             np.min(np.linalg.norm(candidate[tips]-candidate[4], axis=1)) > .70*self.width):
-                        open_bystanders = open_digit & ~free_digits & (np.arange(3) != released_partner)
+                        # One side view can foreshorten a straight finger. A
+                        # clear outward movement in both fits can corroborate
+                        # the other fit once both tips reach their open radius.
+                        gained_reach = signatures[:, :3, 1] - self.signature_reference[:, :3, 1]
+                        extending = extended.all(axis=0) & straight.any(axis=0) & (gained_reach > .14).all(axis=0)
+                        open_bystanders = (open_digit | extending) & ~free_digits
+                        open_bystanders[released_partner] = False
                         reopen |= open_bystanders
                 supported[:3] |= reopen | curled.all(axis=0)
                 whole_fist |= np.all(curled)

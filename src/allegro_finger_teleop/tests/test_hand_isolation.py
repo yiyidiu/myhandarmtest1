@@ -272,14 +272,19 @@ class HandIsolation(unittest.TestCase):
             obs.update(confidence=.63, shape_signatures=np.stack([finger_shape_signature(hand)]*2))
             return obs
 
-        def release(hand):
+        def release(hand, foreshortened=False):
             shape = HandShape(self.open, observe(self.open, face), face)
             for digit in range(3):
                 shape.held[HUMAN[digit]] = long_hand(digit, [.3,.55,.35])[HUMAN[digit]]
-            return shape.update(hand, observe(hand, side), side, released_partner=1)
+            obs = observe(hand, side)
+            shape.signature_reference[:] = finger_shape_signature(shape.held)
+            if foreshortened:
+                obs['shape_signatures'][1, 0, 0] -= .08
+            return shape.update(hand, obs, side, released_partner=1)
 
         bystanders = HUMAN[[0, 2]]
         np.testing.assert_allclose(release(self.open)[bystanders], self.open[bystanders], atol=1e-8)
+        np.testing.assert_allclose(release(self.open, foreshortened=True)[bystanders], self.open[bystanders], atol=1e-8)
         # Losing the partner label while the pads are close is not an observed opening.
         pinching = human_hand([0, .85, 0, 0], pinch=1)
         self.assertTrue(np.all(np.linalg.norm((release(pinching)-self.open)[bystanders[:, -1]], axis=1) > .03))
