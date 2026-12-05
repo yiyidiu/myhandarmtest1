@@ -259,6 +259,33 @@ class HandIsolation(unittest.TestCase):
             out = shape.update(extended, observe(extended,rot),rot)
         np.testing.assert_allclose(out[HUMAN[:3]], extended[HUMAN[:3]], atol=1e-8)
 
+    def test_releasing_a_side_pinch_only_reopens_confirmed_bystanders(self):
+        from test_fingertip_graph import folded_fist
+        from test_wrist_hand import long_hand
+        from perception_hamer.src.finger_observation import finger_shape_signature
+
+        face = PALM_TO_CAMERA
+        side = matrices(Rotation.from_euler('y', 80, degrees=True)) @ face
+
+        def observe(hand, rotation):
+            obs = image_observation(hand, rotation, self.position)
+            obs.update(confidence=.63, shape_signatures=np.stack([finger_shape_signature(hand)]*2))
+            return obs
+
+        def release(hand):
+            shape = HandShape(self.open, observe(self.open, face), face)
+            for digit in range(3):
+                shape.held[HUMAN[digit]] = long_hand(digit, [.3,.55,.35])[HUMAN[digit]]
+            return shape.update(hand, observe(hand, side), side, released_partner=1)
+
+        bystanders = HUMAN[[0, 2]]
+        np.testing.assert_allclose(release(self.open)[bystanders], self.open[bystanders], atol=1e-8)
+        # Losing the partner label while the pads are close is not an observed opening.
+        pinching = human_hand([0, .85, 0, 0], pinch=1)
+        self.assertTrue(np.all(np.linalg.norm((release(pinching)-self.open)[bystanders[:, -1]], axis=1) > .03))
+        fist = folded_fist()
+        np.testing.assert_allclose(release(fist)[HUMAN[:3]], fist[HUMAN[:3]], atol=1e-8)
+
     def test_edge_on_identity_requires_visible_pair_evidence_and_release(self):
         from perception_hamer.src.finger_observation import normalized_thumb_tip_gaps
         face = PALM_TO_CAMERA

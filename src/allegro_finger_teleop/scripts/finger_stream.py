@@ -183,10 +183,11 @@ class FingerStream:
             if not fresh_rotation and observation.get("wrist_frame_measured") is not True:
                 raise ValueError("等待同帧腕姿和手指观测")
             rotation = packet.get("measured_wrist_rotation_row_major")
-            shape = self.shape.update(points, observation, rotation)
-            observed, separated, only = self.shape.observed_tip, self.shape.separated_tip, self.shape.edge_on
             previous_partner = self.side_pinch.partner
             pair = self.side_pinch.match(points, rotation, observation, capture)
+            shape = self.shape.update(points, observation, rotation,
+                                      released_partner=previous_partner if pair is None else None)
+            observed, separated, only = self.shape.observed_tip, self.shape.separated_tip, self.shape.edge_on
             if pair is not None:
                 source, partner = pair
                 # Rebind the currently measured bend to its own knuckle. Do

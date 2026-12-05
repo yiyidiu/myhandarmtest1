@@ -672,7 +672,7 @@ class HandShape:
         self.clear_views = 0
         self.steady_frames = 0
 
-    def update(self, points, observation, wrist_rotation=None):
+    def update(self, points, observation, wrist_rotation=None, released_partner=None):
         self.current_tip_evidence.fill(False)
         self.fist_thumb = False
         candidate, to_reference = self.register(points)
@@ -737,6 +737,7 @@ class HandShape:
                 supported[3] = True
             thumb_evidence = self.thumb_motion_support(signatures if image_valid else None, wrist_rotation)
             supported[3] |= thumb_evidence and (image_valid or float(observation.get("confidence", 0.)) >= .65)
+            open_bystanders = np.zeros(3, dtype=bool)
             if image_valid and signatures is not None and self.open_signatures is not None:
                 # A last-confirmed pose may be partly flexed. Absolute extension
                 # and closure relative to C remain observable in both estimators.
@@ -763,6 +764,16 @@ class HandShape:
                 forward = unit(self.reference[CHAINS[:3,-1]]-self.reference[CHAINS[:3,0]])
                 shortfall = np.sum(neutral[:,-1] * forward, axis=1) / self.width
                 reopen = open_digit & (shortfall > .045) & ~free_digits
+                if released_partner is not None and self.edge_on:
+                    # A visible opening ends the source/partner reassignment.
+                    # Do not briefly reapply the old, mislabeled bends to
+                    # bystanders that both estimators already see as open.
+                    size = max(np.linalg.norm(xy[9]-xy[0]), np.linalg.norm(xy[5]-xy[17]), 1.)
+                    tips = HUMAN[:3, 3]
+                    if (np.min(np.linalg.norm(xy[tips]-xy[4], axis=1)) > .45*size and
+                            np.min(np.linalg.norm(candidate[tips]-candidate[4], axis=1)) > .70*self.width):
+                        open_bystanders = open_digit & ~free_digits & (np.arange(3) != released_partner)
+                        reopen |= open_bystanders
                 supported[:3] |= reopen | curled.all(axis=0)
                 whole_fist |= np.all(curled)
                 if whole_fist:
@@ -804,6 +815,7 @@ class HandShape:
             # their temporal confirmation, as do the turn/visibility gates above.
             confirmed = changed & ((self.pending & (agreement > 0)) | paired | independently_closed)
             confirmed[3] |= self.fist_thumb and changed[3]
+            confirmed[:3] |= open_bystanders
             self.pending = changed
             self.pending_displacement = displacement
             changed = confirmed
