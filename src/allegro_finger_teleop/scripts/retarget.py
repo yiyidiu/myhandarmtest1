@@ -204,6 +204,7 @@ class Retargeter:
         self.power_grasp = False
         self.observed_sweep = 0.0
         self.thumb_rest_site = None
+        self.fist_thumb_target = None
         self.settled_thumb = None
         skeleton, robot_dirs, _, _ = model.kinematics(self.open_q)
         self.robot_open = skeleton[:, 4]
@@ -454,7 +455,7 @@ class Retargeter:
         return clearance_gain, hold_q.ravel(), hold_weight
 
     def step(self, points, previous, dt, measured=None, observed_tip=None, separated_tip=None, retained_only=False,
-             approach_digit=None, stationary_pair=False):
+             approach_digit=None, stationary_pair=False, fist_thumb=False):
         if not np.isfinite(dt) or dt <= 0:
             raise ValueError("dt must be positive")
         old_contacts = self.contacts
@@ -724,6 +725,38 @@ class Retargeter:
         if not np.isfinite(solved.x).all():
             raise ValueError("non-finite Allegro solution")
         goal = np.clip(solved.x, lo, hi)
+        # A few mm of noise in the thumb-to-knuckle distance can change the
+        # knuckle-rest weight enough to move the IK target by several cm.
+        # Average only the full (pre-slew) thumb solutions for the same fist.
+        continuing_fist = (self.fist_thumb_target is not None and fist_shape is not None
+                           and np.all(reach_goal < .80*self.open_reach))
+        if self.power_grasp and not self.contacts and (fist_thumb or continuing_fist):
+            sample = local[1:5]
+            angles = solved.x[12:]
+            duration = dt
+            seating = fist_shape is not None and settled >= .90
+            last_seated_site = None
+            if self.fist_thumb_target is not None:
+                reference, previous_angles, history, last_seated_site = self.fist_thumb_target
+                travel = self.scale[3]*np.max(np.linalg.norm(sample-reference, axis=1))
+                # Keep a short memory as the long fingers pass the thumb. A
+                # deliberate movement of one pad diameter gets full bandwidth.
+                memory = .40 if seating else .15
+                history = min(history, memory)*np.clip(2.-travel/model.pad_radii[3], 0., 1.)
+                if seating and last_seated_site != self.thumb_rest_site:
+                    # The outside approach and the final knuckle pose are
+                    # different targets, even for a stationary human thumb.
+                    history = 0.
+                duration += history
+                gain = dt/duration
+                angles = previous_angles + gain*(angles-previous_angles)
+                sample = reference + gain*(sample-reference)
+            if seating:
+                last_seated_site = self.thumb_rest_site
+            self.fist_thumb_target = sample.copy(), angles.copy(), duration, last_seated_site
+            goal[12:] = np.clip(angles, lo[12:], hi[12:])
+        else:
+            self.fist_thumb_target = None
         if fist_shape is None:
             self.settled_thumb = None
         else:

@@ -174,6 +174,7 @@ class FingerStream:
             self.side_pose = None
             self.last_side_shape = None
             self.retargeter.settled_thumb = None
+            self.retargeter.fist_thumb_target = None
         commands = Commands(dt)
         reasons = []
         fresh_rotation = packet.get("orientation_held") is False and packet.get("orientation_channel_valid") is True
@@ -226,7 +227,8 @@ class FingerStream:
             goal = self.retargeter.step(filtered, prior_goal, dt, measured=measured,
                                         observed_tip=observed, separated_tip=separated, retained_only=only,
                                         approach_digit=pair[1] if pair is not None and self.object_pinch is None else None,
-                                        stationary_pair=self.side_pinch.same_pair_shape)
+                                        stationary_pair=self.side_pinch.same_pair_shape,
+                                        fist_thumb=direct_thumb and self.object_pinch is None)
             if self.object_pinch is not None:
                 if resuming or self.last_hand_goal is None:
                     self.object_pinch.partners = ()

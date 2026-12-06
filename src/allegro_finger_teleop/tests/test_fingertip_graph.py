@@ -362,6 +362,27 @@ class FingertipGraphTest(unittest.TestCase):
         q = self.mapping.step(self.open, q, .06, measured=q, observed_tip=observed)
         self.assertGreater(np.max(np.abs(q[12:]-resting)), .1)
 
+    def test_held_fist_is_quiet_with_the_thumb_short_of_knuckle_contact(self):
+        observed = np.zeros(3, dtype=bool)
+        q = np.asarray(OPEN).copy()
+        tips = []
+        for frame in range(36):
+            hand = folded_fist()
+            noise = .002*(-1)**frame if frame >= 18 else 0.
+            aim_finger(hand, HUMAN[3], [.014+noise, .006, .081])
+            q = self.mapping.step(hand, q, .05, measured=q, observed_tip=observed,
+                                  separated_tip=~observed, fist_thumb=True)
+            tips.append(self.model.kinematics(q)[0][3, 4])
+        self.assertEqual(self.mapping.gesture, "power_grasp")
+        skeleton = self.model.kinematics(q)[0]
+        gaps = (np.linalg.norm(skeleton[:3, 2:4]-skeleton[3, 4], axis=2)
+                - self.model.knuckle_radii[:, 1:3] - self.model.pad_radii[3])
+        self.assertGreater(gaps.min(), 0.)
+        held = np.asarray(tips[-10:])
+        self.assertLess(np.linalg.norm(held[:, None]-held, axis=2).max(), .004)
+        opened = self.mapping.step(self.open, q, .05, measured=q, observed_tip=observed)
+        self.assertGreater(np.max(abs(opened[12:]-q[12:])), .1)
+
     def test_stationary_pair_finishes_closing_at_the_same_location(self):
         q = np.array(OPEN)
         pose = opposition((0,))
