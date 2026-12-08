@@ -4,3 +4,4 @@
 /fr3-owner.tar*
 __pycache__/
 *.pyc
+**/perception_hamer/_DATA
