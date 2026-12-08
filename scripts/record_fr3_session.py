@@ -115,12 +115,15 @@ def inspect_recording(directory, result):
 
 
 def revision():
-    if (ROOT / '.git').exists():
-        commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-        changed = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT))
-        return commit, changed
+    if shutil.which('git'):
+        tracked = subprocess.run(['git', 'ls-files', '--error-unmatch', '--', 'run.sh'],
+                                 cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if tracked.returncode == 0:
+            commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+            changed = bool(subprocess.check_output(['git', 'status', '--porcelain', '--', '.'], cwd=ROOT))
+            return commit, changed
     archived = (ROOT / 'reproduction/fr3/source-revision.txt').read_text().strip()
-    return (archived if len(archived) == 40 else 'fr3-allegro-teleop-v2026.11.25'), None
+    return (archived if len(archived) == 40 else 'fr3-allegro-teleop-v2026.12.08'), None
 
 
 def main():

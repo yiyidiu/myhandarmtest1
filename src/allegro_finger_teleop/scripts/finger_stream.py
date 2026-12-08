@@ -6,7 +6,7 @@ import numpy as np
 
 from retarget import HUMAN, MIDDLE_WEIGHTS, Retargeter, ThumbFilter, unit
 from hand_shape import HandShape
-from side_pinch import SidePinchIdentity
+from side_contact_tracker import SideContactTracker
 from wrist_arm import WristArm, read_wrist
 from wrist_motion import PalmMotionSupport
 
@@ -148,7 +148,7 @@ class FingerStream:
             self.retargeter = Retargeter(self.model, self.open_q, reference, self.middle_weights)
             self.last_hand_goal = None
             self.shape = HandShape(reference, ref["hand_landmarks"], ref.get("measured_wrist_rotation_row_major"))
-            self.side_pinch = SidePinchIdentity(self.pinch_references)
+            self.side_pinch = SideContactTracker(self.pinch_references)
             self.side_pose = None
             self.last_side_shape = None
             self.thumb_filter = ThumbFilter(reference)
@@ -170,7 +170,7 @@ class FingerStream:
             # motion budget. The human and robot poses recorded at C stay fixed.
             dt = min(dt, 1/30)
             self.shape.interrupt()
-            self.side_pinch.interrupt()
+            self.side_pinch.interrupt(same_hand=presence == self.last_presence)
             self.side_pose = None
             self.last_side_shape = None
             self.retargeter.settled_thumb = None
@@ -186,6 +186,8 @@ class FingerStream:
             rotation = packet.get("measured_wrist_rotation_row_major")
             previous_partner = self.side_pinch.partner
             pair = self.side_pinch.match(points, rotation, observation, capture)
+            if pair is not None and pair[1] != previous_partner:
+                self.side_pose = self.last_side_shape = None
             shape = self.shape.update(points, observation, rotation,
                                       released_partner=previous_partner if pair is None else None)
             observed, separated, only = self.shape.observed_tip, self.shape.separated_tip, self.shape.edge_on
@@ -209,6 +211,15 @@ class FingerStream:
                     shape[HUMAN[digits]] = self.side_pose[HUMAN[digits]]
                 else:
                     self.side_pose = shape.copy()
+                if self.last_side_shape is not None and self.side_pinch.confirmed:
+                    # A relabelled bend measures the selected finger. Corroborate
+                    # each free digit independently before changing its posture.
+                    supported = self.shape.image_motion.copy()
+                    if source != partner:
+                        supported[source] &= self.shape.image_motion[partner]
+                    keep = (np.arange(3) != partner) & ~supported
+                    held = HUMAN[:3][keep]
+                    shape[held] = self.last_side_shape[held]
                 observed = np.arange(3) == partner
                 separated, only = ~observed, True
             elif self.side_pinch.evaluating_single_pair or (previous_partner is not None and self.shape.edge_on):
@@ -263,7 +274,7 @@ class FingerStream:
             commands.hand, commands.points = self.q, points
         except (ValueError, TypeError, np.linalg.LinAlgError) as exc:
             self.shape.interrupt()
-            self.side_pinch.interrupt()
+            self.side_pinch.interrupt(same_hand=presence == self.last_presence)
             reasons.append(str(exc))
         if self.arm_model is not None and arm_measured is not None:
             try:

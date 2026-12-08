@@ -379,7 +379,15 @@ class FingertipGraphTest(unittest.TestCase):
                 - self.model.knuckle_radii[:, 1:3] - self.model.pad_radii[3])
         self.assertGreater(gaps.min(), 0.)
         held = np.asarray(tips[-10:])
-        self.assertLess(np.linalg.norm(held[:, None]-held, axis=2).max(), .004)
+        self.assertLess(np.linalg.norm(held[:, None]-held, axis=2).max(), .001)
+        # An intentional thumb displacement must still move the robot on the
+        # first sample, even while all three long fingers remain curled.
+        hand = folded_fist()
+        aim_finger(hand, HUMAN[3], [.028, .006, .081])
+        q = self.mapping.step(hand, q, .05, measured=q, observed_tip=observed,
+                              separated_tip=~observed, fist_thumb=True)
+        self.assertEqual(self.mapping.gesture, "power_grasp")
+        self.assertGreater(np.linalg.norm(self.model.kinematics(q)[0][3, 4]-held[-1]), .005)
         opened = self.mapping.step(self.open, q, .05, measured=q, observed_tip=observed)
         self.assertGreater(np.max(abs(opened[12:]-q[12:])), .1)
 

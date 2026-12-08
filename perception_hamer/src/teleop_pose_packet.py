@@ -7,6 +7,8 @@ from typing import Any, Mapping, Sequence, Tuple
 import cv2
 import numpy as np
 
+from .side_contact_image import visible_pinch_opening
+
 from .finger_observation import (
     finger_shape_signature,
     finger_surface_depths,
@@ -1183,6 +1185,10 @@ def build_live_teleop_packet(
                 provenance["hand_landmarks"]["primary_image_landmarks_px"] = primary_pixels.tolist()
                 provenance["hand_landmarks"]["primary_surface_depths_m"] = finger_surface_depths(
                     primary_pixels, frame.aligned_depth_raw, frame.depth_scale_m_per_unit, wrist[2])
+                opening = visible_pinch_opening(getattr(frame, "rgb", None), primary_pixels,
+                                                local, measured["rotation"])
+                if opening is not None:
+                    provenance["hand_landmarks"]["side_contact_loop"] = opening
                 if "finger_image_landmarks_px" in estimates:
                     xy = estimates["finger_image_landmarks_px"]
                     provenance["hand_landmarks"]["image_landmarks_px"] = xy

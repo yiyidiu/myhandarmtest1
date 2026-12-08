@@ -10,6 +10,14 @@ follow=true
 record=auto
 scene=motion_only
 export FR3_WRIST_OBSERVATION="${FR3_WRIST_OBSERVATION:-baseline}"
+# Defaults used by the live workstation. An explicitly empty profile enables
+# per-operator calibration from frontal pinches.
+export FR3_CONTROL_POINT="${FR3_CONTROL_POINT:-wrist}"
+export TELEOP_CAMERA_RESOLUTION="${TELEOP_CAMERA_RESOLUTION:-640x480}"
+export FR3_PINCH_PROFILE="${FR3_PINCH_PROFILE-$project/src/allegro_finger_teleop/config/left-pinch.json}"
+export FR3_RECORD_OBSERVATIONS="${FR3_RECORD_OBSERVATIONS:-true}"
+export FR3_RECORD_RGBD="${FR3_RECORD_RGBD:-false}"
+export FR3_RECORD_BUDGET_MINUTES="${FR3_RECORD_BUDGET_MINUTES:-2}"
 for option in "$@"; do
   case "$option" in
     --replay) mode=replay ;;

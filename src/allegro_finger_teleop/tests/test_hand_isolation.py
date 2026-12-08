@@ -19,6 +19,30 @@ def image_observation(hand, rotation, position):
 
 
 class HandIsolation(unittest.TestCase):
+    def test_thumb_cap_can_hit_the_side_before_the_two_fingertips_meet(self):
+        robot = load_robot()
+        solver = Retargeter(robot, np.array(OPEN), human_hand())
+        finger = 1
+        positions = np.zeros((4, 5, 3))
+        positions[finger, 3, 2] = -.027
+        span = robot.pad_radii[finger] + robot.pad_radii[3]
+        for axial, expected in ((-.0043, True), (.0043, False)):
+            positions[3, 4] = [span, 0., axial]
+            positions[3, 3] = positions[3, 4]+[.042, 0., 0.]
+            self.assertEqual(solver.tip_against_side(positions, finger), expected)
+
+    def test_observed_frontal_middle_pinch_can_have_a_partially_flexed_index(self):
+        from side_pinch import SidePinchIdentity
+        tracker = SidePinchIdentity()
+        local = np.zeros((21, 3))
+        local[[8, 12, 16, 20], 0] = [.58, .16, .90, 1.15]
+        pixels = np.zeros((21, 2))
+        depth = np.full(21, .70)
+        view = pixels, depth, 1
+        for _ in range(3):
+            tracker._identify(local, np.eye(3), .07, True, view, view)
+        self.assertTrue(tracker.ready[1])
+
     def setUp(self):
         self.model = load_robot()
         self.open = human_hand()

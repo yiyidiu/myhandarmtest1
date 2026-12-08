@@ -11,5 +11,5 @@ install(TARGETS fr3_arm_clearance LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTI
 install(PROGRAMS scripts/fingers_node.py scripts/fingers_camera.sh scripts/allegro_v4_limits.py
   scripts/fr3_semantic.py scripts/after_fr3_ready.py scripts/fr3_reference_output.py scripts/replay_camera.py
   scripts/show_camera_at_startup.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
-install(FILES scripts/retarget.py scripts/finger_stream.py scripts/hand_shape.py scripts/side_pinch.py scripts/wrist_arm.py scripts/wrist_motion.py scripts/arm_reference.py scripts/object_impedance.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(FILES scripts/retarget.py scripts/finger_stream.py scripts/hand_shape.py scripts/side_pinch.py scripts/side_contact_tracker.py scripts/wrist_arm.py scripts/wrist_motion.py scripts/arm_reference.py scripts/object_impedance.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(DIRECTORY config data launch DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})

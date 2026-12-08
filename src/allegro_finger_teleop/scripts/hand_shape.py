@@ -47,6 +47,7 @@ class HandShape:
         self.fist_thumb = False
         self.missing_image_frames = 0
         self.current_tip_evidence = np.zeros(3, dtype=bool)
+        self.image_motion = np.zeros(3, dtype=bool)
         self.tip_gap_at_contact = np.full(3, np.nan)
         if self.image_required:
             view = self.image_view(np.eye(3), wrist_rotation, observation["image_landmarks_px"])
@@ -666,6 +667,7 @@ class HandShape:
         self.separation_frames.fill(0)
         self.observed_tip.fill(False)
         self.current_tip_evidence.fill(False)
+        self.image_motion.fill(False)
         self.tip_gap_at_contact.fill(np.nan)
         self.hidden_partners.fill(False)
         self.edge_release.fill(0)
@@ -674,6 +676,7 @@ class HandShape:
 
     def update(self, points, observation, wrist_rotation=None, released_partner=None):
         self.current_tip_evidence.fill(False)
+        self.image_motion.fill(False)
         self.fist_thumb = False
         candidate, to_reference = self.register(points)
         displacement = candidate[CHAINS[:,1:]]-self.held[CHAINS[:,1:]]
@@ -692,6 +695,7 @@ class HandShape:
                 bind = missing & stationary
                 self.signature_reference[:, bind] = signatures[:, bind]
             supported = self.image_support(candidate, to_reference, wrist_rotation, observation, signatures)
+            self.image_motion[:] = supported[:3]
             free_digits = self.free_digit_support(candidate, wrist_rotation, float(observation.get("confidence", 0.)))
             supported[:3] |= free_digits
             xy = np.asarray(observation.get("image_landmarks_px"), dtype=float)

@@ -241,7 +241,7 @@ class SidePinchIdentity:
                     and abs(d[4]-d[TIPS[s]]) < .018]
         gaps = np.linalg.norm(local[TIPS]-local[4], axis=1)
         source, next_digit = np.argsort(gaps)[:2]
-        if source == 3 or np.count_nonzero(gaps < .67) > 1:
+        if source == 3 or (not frontal and np.count_nonzero(gaps < .67) > 1):
             self.interrupt()
             return None
         if frontal:

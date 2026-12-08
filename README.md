@@ -1,6 +1,6 @@
 # Franka FR3 ＋ Allegro 四指左手遥操作
 
-工程基于 2026 年 11 月 25 日完整仿真基线，本机后续修复及验证范围见 [VERSION.md](VERSION.md)。用 D455 观察左手，张手按 C 标定，手腕驱动 FR3 七轴，拇指、食指、中指、无名指分别驱动 Allegro V4 左手的 16 个关节。默认场景只有装配好的臂、手、地面和光照。默认姿态为掌心朝下。
+本版发布于 2026 年 12 月 8 日，包含握拳拇指保持、侧视捏合身份校验和录制设置；控制变更及历史验证见 [VERSION.md](VERSION.md)。用 D455 观察左手，张手按 C 标定，手腕驱动 FR3 七轴，拇指、食指、中指、无名指分别驱动 Allegro V4 左手的 16 个关节。默认场景只有装配好的臂、手、地面和光照。默认姿态为掌心朝下。
 
 ## 在新电脑上运行
 
@@ -9,7 +9,7 @@
 下载固定版本，可以从本页的 **Releases** 解压源码包，也可以运行以下命令。
 
 ```bash
-git clone --depth 1 --branch fr3-allegro-teleop-v2026.11.25 https://github.com/yiyidiu/myhandarmtest1.git fr3-allegro-teleop
+git clone --depth 1 --branch fr3-allegro-teleop-v2026.12.08 https://github.com/yiyidiu/myhandarmtest1.git fr3-allegro-teleop
 cd fr3-allegro-teleop
 ```
 
@@ -38,7 +38,7 @@ cd fr3-allegro-teleop
 | 观看单线轴阻抗抓起、悬停和放回的合成输入演示 | `./run.sh --impedance-grasp --replay` |
 | 实时遥操作抓取同一物体 | `./run.sh --impedance-grasp --record` |
 
-排查侧视识别时，可使用 `TELEOP_CAMERA_RESOLUTION=640x480 FR3_RECORD_OBSERVATIONS=true ./run.sh --record`。除屏幕和控制记录外，按 C 启用后每秒后台保存一组未叠字的相机图像、对应深度和相机参数到本次录制的 `observation_frames/`。这一低频记录用于重查持续出现的错指，不是完整相机录像；普通 `--record` 仍不保存这些图像。
+实时录制默认使用 640×480，相机标定后每秒保存一组彩色、深度和相机参数到本次会话的 `observation_frames/`。完整逐帧 RGB-D 可用 `--record-rgbd`。默认使用随源码发布的[三组左手捏合参考](src/allegro_finger_teleop/config/left-pinch.json)，数值按掌宽归一化。
 
 小拇指侧靠近相机时，`FR3_PINCH_PROFILE` 可指定操作者自己的左手捏合参考文件。程序把当前拇指、伸直的手指和弯曲指节的深度与三种参考手形比较，确认指对后驱动相应手指。按 C 后掌面朝向相机时，清晰的食指、中指、无名指捏合也会自动提供本次运行的参考。`--record` 会把显式选用的参考文件保存为录制目录中的 `left-pinch.json`，供同一次动作回放使用。
 

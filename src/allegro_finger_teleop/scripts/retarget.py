@@ -395,7 +395,26 @@ class Retargeter:
         axis = relative / np.maximum(distance[:, None], 1e-6)
         return target, dirs, pinch, span, axis
 
-    def _contact_support(self, local, previous, dt, old_contacts, feedback):
+    def tip_against_side(self, skeleton, digit):
+        """The two round caps are apart, but one cap is pressed on the other distal cylinder."""
+        pair = [digit, 3]
+        centers = skeleton[pair, 4]
+        radius = self.model.pad_radii[pair].sum()
+        ray = centers[1]-centers[0]
+        if not .0001 < np.linalg.norm(ray)-radius < .004:
+            return False
+        for index, direction in ((0, ray), (1, -ray)):
+            axis = centers[index]-skeleton[pair[index], 3]
+            length = np.linalg.norm(axis)
+            if length <= 1e-8:
+                continue
+            axis = axis/length
+            axial = direction @ axis
+            if -length < axial < 0 and np.linalg.norm(direction-axial*axis)-radius < .0008:
+                return True
+        return False
+
+    def _contact_support(self, local, previous, dt, old_contacts, feedback, side_loaded=None):
         """Maintain settled opposition and stage an additional pad in the wrist frame."""
         tips = local[HUMAN[:,3]]
         tip_motion = np.linalg.norm(tips-self.recent_tips, axis=1)
@@ -404,6 +423,8 @@ class Retargeter:
         if feedback is not None:
             gaps = np.linalg.norm(feedback[:3,4]-feedback[3,4], axis=1)-self.model.pad_radii[:3]-self.model.pad_radii[3]
             self.pad_contact_seen |= active & (gaps < .0008)
+            if side_loaded is not None:
+                self.pad_contact_seen[side_loaded] = False
         self.approach_remaining[~active] = 0.
         if len(self.contacts) <= 1:
             # A brief overlap while changing fingers is not a sustained multi-
@@ -432,7 +453,7 @@ class Retargeter:
         for f in range(3):
             pair = [f,3]
             chains = local[HUMAN[pair]]
-            if not active[f]:
+            if not active[f] or f == side_loaded:
                 self.hold_reference[f].fill(np.nan)
                 continue
             reference = self.hold_reference[f]
@@ -464,8 +485,12 @@ class Retargeter:
         previous = np.clip(previous, model.lower, model.upper)
         local = points @ self.basis
         feedback = model.kinematics(measured)[0] if measured is not None and self.contacts else None
+        side_loaded = None
+        if (approach_digit is not None and feedback is not None and old_contacts == self.contacts
+                and self.contacts == ((approach_digit, 3),) and self.tip_against_side(feedback, approach_digit)):
+            side_loaded = approach_digit
         clearance_gain, hold_q, hold_weight = self._contact_support(
-            local, previous, dt, old_contacts, feedback)
+            local, previous, dt, old_contacts, feedback, side_loaded)
         span += CONTACT_CHANGE_CLEARANCE_M*clearance_gain*pinch
         hold_jac = hold_weight[:,None]*np.eye(16)
         strength = np.r_[pinch, np.max(pinch)]
@@ -553,6 +578,8 @@ class Retargeter:
                 deflection = (np.linalg.norm(feedback[finger,site+1]-feedback[3,4])
                               - np.linalg.norm(requested[finger,site+1]-requested[3,4]))
                 preload = (1-clearance_gain[finger])*pinch[finger]**4 * (.0009 + np.clip(deflection, 0., .005))
+                if finger == side_loaded:
+                    preload = 0.
                 span[finger] -= preload
                 if site == 3:
                     pair_contact[(first == finger) & (second == 3)] -= preload
@@ -606,7 +633,8 @@ class Retargeter:
                 if guided:
                     knuckle = local[HUMAN[f, site]]
                     fist_shape = np.vstack((local[1:5]-knuckle, knuckle))
-                rest_anchor = model.kinematics(previous)[0][f, site+1]
+                commanded = model.kinematics(previous)[0]
+                rest_anchor = commanded[f, site+1]
                 rest_radius = model.pad_radii[3]+model.knuckle_radii[f, site]+.001
                 thumb_rest = (rest_anchor, rest_radius, rest_weight*settled)
                 if guided and settled < 1.:
@@ -773,12 +801,20 @@ class Retargeter:
             if self.settled_thumb is None and settled >= .90:
                 target_pad = model.kinematics(solved.x)[0][3, 4]
                 gap = np.linalg.norm(target_pad-rest_anchor)-rest_radius
-                if gap <= model.pad_radii[3] and np.linalg.norm(target_pad-actual[3, 4]) <= model.pad_radii[3]:
+                radius = model.pad_radii[3]
+                pad_error = np.linalg.norm(target_pad-actual[3, 4])
+                if gap <= radius and pad_error <= radius:
                     self.settled_thumb = (self.thumb_rest_site, fist_shape, solved.x[12:].copy())
+                elif self.fist_thumb_target is not None and pad_error <= .5*radius:
+                    # A confirmed fist can leave a gap. Finish the approach
+                    # before holding the current command in free space.
+                    if np.linalg.norm(target_pad-commanded[3, 4]) <= .5*radius:
+                        self.settled_thumb = (self.thumb_rest_site, fist_shape, previous[12:].copy())
+                        goal[12:] = previous[12:]
         if approach_digit is not None and self.contacts == ((approach_digit, 3),):
             loaded = None
             preload = 0.
-            if stationary_pair and feedback is not None and old_contacts == self.contacts:
+            if stationary_pair and feedback is not None and old_contacts == self.contacts and side_loaded is None:
                 pad_span = model.pad_radii[approach_digit]+model.pad_radii[3]
                 requested_gap = np.linalg.norm(requested[approach_digit, 4]-requested[3, 4])-pad_span
                 actual_gap = np.linalg.norm(feedback[approach_digit, 4]-feedback[3, 4])-pad_span
