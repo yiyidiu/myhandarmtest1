@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import time
 
+import rosgraph
 import roslaunch
 import rospy
 from controller_manager_msgs.srv import ListControllers
@@ -16,10 +17,14 @@ def wait_until_ready():
     service = '/controller_manager/list_controllers'
     rospy.wait_for_service(service, timeout=90)
     controllers = rospy.ServiceProxy(service, ListControllers)
+    master = rosgraph.Master(rospy.get_name())
     deadline = time.monotonic() + 90
     while not rospy.is_shutdown() and time.monotonic() < deadline:
         running = {c.name for c in controllers().controller if c.state == 'running'}
-        if 'controller_gazebo_hand' in running and any('arm' in n for n in running):
+        subscribers = dict(master.getSystemState()[1])
+        # The September hand is driven by a Gazebo plugin outside controller_manager.
+        if ('abbarm_egm_position_controller' in running and
+                '/gazebo' in subscribers.get('/controller_gazebo_hand/command', [])):
             rospy.wait_for_message('/joint_states', JointState, timeout=15)
             rospy.wait_for_service('/full_robot_self_collision_guard/check_state_validity', timeout=90)
             return
@@ -49,7 +54,7 @@ def main():
         parent.start()
         rospy.init_node('abb_packet_replay', disable_signals=True, anonymous=True)
         wait_until_ready()
-        with args.packets.open('rb') as source, gzip.open(source, 'rt') as rows, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        with gzip.open(args.packets, 'rt') as rows, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             first = None
             for line in rows:
                 if rospy.is_shutdown():
