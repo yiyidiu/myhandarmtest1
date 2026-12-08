@@ -1,0 +1,217 @@
+<?xml version="1.0"?>
+<launch>
+  <!-- Independent Gazebo-only EGM position-reference experiment. -->
+  <arg name="gazebo_gui" default="false" />
+  <arg name="arm_control_mode" default="position" />
+  <arg name="input_source" default="synthetic" />
+  <arg name="input_csv" default="" />
+  <arg name="hamer_session" default="" />
+  <arg name="hamer_replay_speed" default="1.0" />
+  <arg name="enable_logger" default="true" />
+  <arg name="enable_gesture_demo" default="true" />
+  <arg name="log_directory" default="/tmp/handarm_egm_position_teleop_logs" />
+  <arg name="world_name" default="worlds/empty.world" />
+  <arg name="mapping_profile" default="current_linear" />
+  <arg name="require_scene_ready" default="false" />
+  <arg name="hamer_input_timeout_s" default="0.40" />
+  <arg name="hamer_maximum_pipeline_latency_s" default="0.20" />
+  <!-- Default: MoveIt Servo performs velocity, collision, singularity and
+       joint-limit safety; the adapter adds a bounded position reference.
+       Direct Cartesian IK remains an explicit simulation-only rollback. -->
+  <arg name="use_moveit_servo_safety" default="true" />
+  <arg name="legacy_moveit_servo_reference"
+       default="$(arg use_moveit_servo_safety)"
+       doc="deprecated compatibility alias; false selects direct IK rollback" />
+  <arg name="run_servo_server" default="true"
+       doc="False only for the constrained QP backend, whose full-robot swept guard owns motion approval." />
+  <arg name="stable_position_reference_profile" default="true"
+       doc="true enables bounded low-latency motion plus stiff hold; false restores the prior aggressive EGM response" />
+  <arg name="hand_stability_profile" default="physical_grasp"
+       doc="physical_grasp uses self-locking worm drives and passive 1:1 couplings; original restores the v0.3 PID/mimic plant" />
+  <arg name="camera_workspace_calibration_file"
+       default="$(find handarm_moveit_demo)/config/camera_workspace_calibration.yaml" />
+  <arg name="safe_initial_joint_positions"
+       default=" -J f1j1 0.18 -J f1j2 0.08726646259971647 -J f2j1 0.08726646259971647 -J f3j2 0.08726646259971647 -J joint_1 0.0 -J joint_2 0.0 -J joint_3 0.0 -J joint_4 0.0 -J joint_5 1.5707963267948966 -J joint_6 0.0" />
+  <arg name="initial_arm_reference" default="[0.0, 0.0, 0.0, 0.0, 1.5707963267948966, 0.0]" />
+
+  <include file="$(find abb120_moveit_config1)/launch/gazebo_egm_position.launch">
+    <arg name="gazebo_gui" value="$(arg gazebo_gui)" />
+    <arg name="arm_control_mode" value="$(arg arm_control_mode)" />
+    <arg name="paused" value="false" />
+    <arg name="world_name" value="$(arg world_name)" />
+    <arg name="initial_joint_positions" value="$(arg safe_initial_joint_positions)" />
+    <arg name="hand_stability_profile" value="$(arg hand_stability_profile)" />
+  </include>
+  <include file="$(find abb120_moveit_config1)/launch/demo.launch">
+    <arg name="load_robot_description" value="false" />
+    <arg name="moveit_controller_manager" value="ros_control" />
+    <arg name="use_rviz" value="false" />
+  </include>
+  <group if="$(eval arg('mapping_profile') == 'whole_wrist_pose')">
+    <!-- Distance spends the full 0.1 s on each of ~90 Cartesian samples.
+         Seeded, jump-checked detours need a feasible continuous solution;
+         the live QP/swept guard still owns the executed motion. -->
+    <param name="robot_description_kinematics/abbarm/solve_type" value="Speed" />
+    <param name="robot_description_kinematics/abbarm/kinematics_solver_timeout" value="0.02" />
+    <!-- Damping from the model's loaded-arm inertia near the recorded lift.
+         Desired-velocity feedforward is unchanged; the implicit damping
+         suppresses the stored position-error rebound after contact release. -->
+    <param name="gazebo_ros_control/pid_gains/joint_1/d" value="40.0" />
+    <param name="gazebo_ros_control/pid_gains/joint_2/d" value="75.0" />
+    <param name="gazebo_ros_control/pid_gains/joint_3/d" value="44.0" />
+    <param name="gazebo_ros_control/pid_gains/joint_4/d" value="10.4" />
+    <param name="gazebo_ros_control/pid_gains/joint_5/d" value="11.1" />
+    <param name="gazebo_ros_control/pid_gains/joint_6/d" value="3.0" />
+  </group>
+  <include if="$(arg legacy_moveit_servo_reference)"
+           file="$(find abb120_moveit_config1)/launch/abbarm_servo_egm_position_gazebo.launch">
+    <arg name="start_server" value="$(arg run_servo_server)" />
+  </include>
+
+  <!-- The QP backend solves and checks full arm/hand motion here. The Servo
+       backend feeds its velocities through this same swept guard. Do not run
+       an unused Servo solver/60 Hz collision loop beside QP on its CPU core. -->
+  <node if="$(arg legacy_moveit_servo_reference)"
+        name="full_robot_self_collision_guard"
+        pkg="handarm_moveit_demo"
+        type="full_robot_self_collision_guard"
+        launch-prefix="$(optenv TELEOP_CONTROL_LAUNCH_PREFIX)"
+        output="screen"
+        required="true">
+    <param name="independent_palm_rotation_axes"
+           value="$(eval arg('mapping_profile') in ['palm_axes_tool_zero', 'palm_axes_base_translation'])" />
+    <param name="allow_partial_spatial_rotation"
+           value="$(eval arg('mapping_profile') == 'whole_wrist_pose')" />
+    <param name="state_timeout_s" value="0.25" />
+    <param name="geometric_command_filter" value="true" />
+    <param name="inverse_damping" value="0.005" />
+    <param name="status_rate_hz" value="50.0" />
+    <param name="enable_swept_command_gate" value="true" />
+    <param name="prediction_horizon_s" value="0.08" />
+    <param name="maximum_prediction_samples" value="128" />
+    <param name="direct_velocity_execution" value="$(eval arg('arm_control_mode') == 'velocity')" />
+    <param name="arm_position_reference_topic" value="$(eval '' if arg('arm_control_mode') == 'velocity' else '/egm_position_reference/command_state')" />
+    <param name="measured_joint_limit_tolerance_rad" value="0.02" />
+    <param name="recover_simulated_hand_limit_transients" value="true" />
+    <param name="hand_command_topic" value="/controller_gazebo_hand/command" />
+    <rosparam param="hand_reference_joint_names">[f1j1, f1j2, f2j1, f3j2]</rosparam>
+    <rosparam param="initial_hand_reference">[0.18, 0.08726646259971647, 0.08726646259971647, 0.08726646259971647]</rosparam>
+    <param name="raw_velocity_topic"
+           value="/egm_position_reference/raw_joint_velocity" />
+    <param name="safe_velocity_topic"
+           value="/egm_position_reference/collision_checked_joint_velocity" />
+    <rosparam param="required_joint_names">[joint_1, joint_2, joint_3, joint_4, joint_5, joint_6, f1j1, f1j2, f2j1, f3j2]</rosparam>
+  </node>
+
+  <!-- The 250 Hz publisher must not share the collision solver's reserved
+       physical core. By default it inherits the general ROS CPU pool. -->
+  <node if="$(eval arg('legacy_moveit_servo_reference') and arg('arm_control_mode') == 'position')"
+        pkg="handarm_moveit_demo" type="egm_position_reference_adapter.py"
+        name="egm_position_reference_adapter" output="screen" required="true"
+        launch-prefix="$(optenv TELEOP_REFERENCE_LAUNCH_PREFIX)">
+    <param name="rate_hz" value="250.0" />
+    <param name="require_servo_monitor" value="$(arg run_servo_server)" />
+    <param name="raw_velocity_topic"
+           value="/egm_position_reference/collision_checked_joint_velocity" />
+    <param name="controller_topic"
+           value="/abbarm_egm_position_controller/command" />
+    <param name="command_timeout_s" value="0.10" />
+    <param name="joint_limit_margin_rad" value="0.01" />
+    <param name="maximum_step_dt_s" value="0.02" />
+    <!-- Servo already scales qdot continuously and the swept FCL guard rejects
+         an actually colliding command.  A second hold at scale 0.20 created a
+         one-way deadlock: once proximity reached 0.186, EGM froze before the
+         arm could execute a retreat.  Reserve the hard hold for Servo's true
+         zero scale. -->
+    <param name="hard_stop_collision_scale" value="0.0" />
+    <param name="collision_scale_timeout_s" value="0.25" />
+    <param name="strict_command_safe_timeout_s" value="0.25" />
+    <param name="retreat_authorization_timeout_s" value="0.12" />
+    <param name="retreat_authorization_topic"
+           value="/shared_teleop/collision_retreat_authorized" />
+    <param name="strict_command_safe_topic"
+           value="/full_robot_self_collision_guard/command_safe" />
+    <rosparam param="arm_joints">[joint_1, joint_2, joint_3, joint_4, joint_5, joint_6]</rosparam>
+    <rosparam param="initial_reference" subst_value="true">$(arg initial_arm_reference)</rosparam>
+    <rosparam param="lower_limits">[-2.87979, -1.91986, -1.91986, -2.79253, -2.094395, -6.981317]</rosparam>
+    <rosparam param="upper_limits">[2.87979, 1.91986, 1.22173, 2.79253, 2.094395, 6.981317]</rosparam>
+    <rosparam param="maximum_velocity">[4.36332, 4.36332, 4.36332, 5.58505, 5.58505, 7.33038]</rosparam>
+    <rosparam param="maximum_acceleration">[8.0, 8.0, 8.0, 12.0, 12.0, 16.0]</rosparam>
+    <rosparam unless="$(eval arg('mapping_profile') == 'whole_wrist_pose')"
+              param="maximum_following_error_rad">[0.04, 0.04, 0.04, 0.06, 0.06, 0.08]</rosparam>
+    <!-- Limit stored reference lead while the physical hand is in contact;
+         keep the C-zero, human goal and ordinary velocity/acceleration caps. -->
+    <rosparam if="$(eval arg('mapping_profile') == 'whole_wrist_pose')"
+              param="maximum_following_error_rad">[0.02, 0.02, 0.02, 0.03, 0.03, 0.04]</rosparam>
+  </node>
+
+  <node if="$(eval not arg('legacy_moveit_servo_reference') and arg('arm_control_mode') == 'position')"
+        pkg="handarm_moveit_demo" type="egm_cartesian_reference_adapter.py"
+        name="egm_cartesian_reference_adapter" output="screen" required="true">
+    <param name="rate_hz" value="250.0" />
+    <param name="base_frame" value="base_link" />
+    <param name="tip_frame" value="tool0" />
+    <param name="cartesian_twist_topic"
+           value="/servo_server/delta_twist_cmds" />
+    <param name="controller_topic"
+           value="/abbarm_egm_position_controller/command" />
+    <param name="status_topic" value="/servo_server/status" />
+    <param name="command_timeout_s" value="0.10" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="latch_on_twist_timeout" value="true" />
+    <param name="position_hold_topic"
+           value="/shared_teleop/egm_position_hold" />
+    <!-- MoveIt Servo previously emergency-stopped at 200 and was blindly
+         reset. Start damping earlier, remember a nearby safe q, and release
+         with hysteresis after directional retreat. -->
+    <param name="damping_start_condition" value="60.0" />
+    <param name="hard_condition" value="180.0" />
+    <param name="release_condition" value="45.0" />
+    <param name="minimum_damping" value="0.0001" />
+    <param name="maximum_damping" value="0.12" />
+    <param name="posture_gain_per_s" value="0.35" />
+    <param name="recovery_gain_per_s" value="2.0" />
+    <param name="recovery_velocity_utilization" value="0.45" />
+    <param name="prediction_horizon_s" value="0.04" />
+    <param name="release_cycles" value="8" />
+    <param name="joint_soft_margin_rad" value="0.12" />
+    <param name="joint_limit_margin_rad" value="0.01" />
+    <param name="maximum_step_dt_s" value="0.02" />
+    <rosparam param="arm_joints">[joint_1, joint_2, joint_3, joint_4, joint_5, joint_6]</rosparam>
+    <rosparam param="initial_reference">[0.0, 0.0, 0.0, 0.0, 1.5707963267948966, 0.0]</rosparam>
+    <rosparam param="lower_limits">[-2.87979, -1.91986, -1.91986, -2.79253, -2.094395, -6.981317]</rosparam>
+    <rosparam param="upper_limits">[2.87979, 1.91986, 1.22173, 2.79253, 2.094395, 6.981317]</rosparam>
+    <rosparam param="maximum_velocity">[4.36332, 4.36332, 4.36332, 5.58505, 5.58505, 7.33038]</rosparam>
+    <rosparam param="maximum_acceleration">[20.0, 20.0, 20.0, 30.0, 30.0, 40.0]</rosparam>
+    <!-- Feedback-following leash: the EGM reference may lead the simulated
+         joint slightly, but can never integrate several radians ahead. -->
+    <rosparam param="maximum_following_error_rad">[0.08, 0.08, 0.08, 0.12, 0.12, 0.16]</rosparam>
+  </node>
+
+  <node if="$(eval arg('arm_control_mode') == 'velocity')"
+        pkg="handarm_moveit_demo" type="direct_joint_velocity_adapter.py"
+        name="direct_joint_velocity_adapter" required="true" output="screen" />
+
+  <include file="$(find handarm_moveit_demo)/launch/shared_teleop_core.launch">
+    <arg name="enable_robot" value="false" />
+    <arg name="simulation" value="true" />
+    <arg name="input_source" value="$(arg input_source)" />
+    <arg name="input_csv" value="$(arg input_csv)" />
+    <arg name="hamer_session" value="$(arg hamer_session)" />
+    <arg name="hamer_replay_speed" value="$(arg hamer_replay_speed)" />
+    <arg name="enable_logger" value="$(arg enable_logger)" />
+    <arg name="enable_gesture_demo" value="$(arg enable_gesture_demo)" />
+    <arg name="log_directory" value="$(arg log_directory)" />
+    <arg name="mapping_profile" value="$(arg mapping_profile)" />
+    <arg name="require_scene_ready" value="$(arg require_scene_ready)" />
+    <arg name="hamer_input_timeout_s" value="$(arg hamer_input_timeout_s)" />
+    <arg name="hamer_maximum_pipeline_latency_s"
+         value="$(arg hamer_maximum_pipeline_latency_s)" />
+    <arg name="stable_position_reference_profile"
+         value="$(arg stable_position_reference_profile)" />
+    <arg name="geometric_recovery_filter"
+         value="$(arg legacy_moveit_servo_reference)" />
+    <arg name="camera_workspace_calibration_file"
+         value="$(arg camera_workspace_calibration_file)" />
+  </include>
+</launch>

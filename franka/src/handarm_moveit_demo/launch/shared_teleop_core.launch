@@ -1,0 +1,149 @@
+<?xml version="1.0"?>
+<launch>
+  <arg name="external_hand" default="false"/>
+  <arg name="hand_reference_kind" default="$(optenv TELEOP_CONTROL_REFERENCE mano-five-point-palm)"/>
+  <arg name="udp_port" default="5010"/>
+  <arg name="required_wrist_baseline" default="teleop-wrist-qb0-20261120"/>
+  <arg name="enable_robot" default="false" />
+  <arg name="simulation" default="true" />
+  <arg name="robot_authorization" default="" />
+  <arg name="calibration_confirmed" default="false" />
+  <arg name="input_source" default="synthetic" doc="synthetic, direction_test, udp, replay, or hamer_recording" />
+  <arg name="input_csv" default="" />
+  <arg name="hamer_session" default="" />
+  <arg name="hamer_replay_speed" default="1.0" />
+  <arg name="enable_gesture_demo" default="true" />
+  <arg name="enable_logger" default="true" />
+  <arg name="log_directory" default="/tmp/handarm_shared_teleop_logs" />
+  <arg name="mapping_profile" default="current_linear" />
+  <arg name="require_scene_ready" default="false" />
+  <arg name="hamer_input_timeout_s" default="0.40"
+       doc="UDP accepted-packet watchdog; live diagnostic overrides must remain simulation-only" />
+  <arg name="hamer_maximum_pipeline_latency_s" default="0.20"
+       doc="maximum producer-measured capture-to-publish age" />
+  <!-- Opt-in response shaping for the EGM position-reference plant.  The
+       established velocity profile deliberately keeps the YAML values. -->
+  <arg name="stable_position_reference_profile" default="false" />
+  <arg name="geometric_recovery_filter" default="false" />
+  <arg name="camera_workspace_calibration_file"
+       default="$(find handarm_moveit_demo)/config/camera_workspace_calibration.yaml" />
+
+  <rosparam file="$(find handarm_moveit_demo)/config/shared_teleop.yaml"
+            command="load" ns="shared_teleop" />
+
+  <node if="$(eval arg('input_source') == 'synthetic')"
+        pkg="handarm_moveit_demo" type="synthetic_hamer_pose_publisher.py"
+        name="synthetic_hamer_pose_publisher" output="screen">
+    <param name="enable_gesture" value="$(arg enable_gesture_demo)" />
+  </node>
+  <node if="$(eval arg('input_source') == 'direction_test')"
+        pkg="handarm_moveit_demo" type="synthetic_direction_sequence.py"
+        name="synthetic_direction_sequence" output="screen" />
+  <node if="$(eval arg('input_source') == 'udp')"
+        pkg="handarm_moveit_demo" type="hamer_input_adapter.py"
+        name="hamer_input_adapter" output="screen">
+    <param name="port" value="$(arg udp_port)"/>
+    <param name="required_wrist_baseline" type="str" value="$(arg required_wrist_baseline)" />
+    <!-- Match shared_teleop.yaml safety.input_timeout_s. The adapter uses
+         wall-monotonic time and repeatedly publishes fail-closed status for
+         the full duration of a UDP gap. -->
+    <param name="input_timeout_s" value="$(arg hamer_input_timeout_s)" />
+    <param name="maximum_pipeline_latency_s"
+           value="$(arg hamer_maximum_pipeline_latency_s)" />
+    <param name="require_timing_contract" value="true" />
+    <param name="require_finger_contract" value="true" />
+  </node>
+  <node if="$(eval arg('input_source') == 'replay')"
+        pkg="handarm_moveit_demo" type="teleop_pose_replay.py"
+        name="teleop_pose_replay" output="screen">
+    <param name="input_csv" value="$(arg input_csv)" />
+  </node>
+  <node if="$(eval arg('input_source') == 'hamer_recording')"
+        pkg="handarm_moveit_demo" type="hamer_recording_replay.py"
+        name="hamer_recording_replay" output="screen">
+    <param name="session_directory" value="$(arg hamer_session)" />
+    <param name="speed" value="$(arg hamer_replay_speed)" />
+  </node>
+
+  <node pkg="handarm_moveit_demo" type="six_dof_trend_node.py"
+        name="six_dof_trend" output="screen">
+    <param name="simulation" value="$(arg simulation)" />
+    <param name="geometric_recovery_filter" value="$(arg geometric_recovery_filter)" />
+    <param name="mapping_profile" value="$(arg mapping_profile)" />
+    <param name="hand_reference_kind" value="$(arg hand_reference_kind)" />
+    <param if="$(eval arg('mapping_profile') == 'whole_wrist_pose')"
+           name="self_detour_enabled" type="bool" value="$(optenv TELEOP_SELF_DETOUR true)" />
+    <param name="reverse_palm_turn" type="bool"
+           value="$(optenv TELEOP_REVERSE_PALM_TURN false)" />
+    <param name="require_scene_ready" value="$(arg require_scene_ready)" />
+    <param name="camera_workspace_calibration_file"
+           value="$(arg camera_workspace_calibration_file)" />
+    <!-- Track a filtered pose goal continuously. A large camera innovation
+         must not automatically bypass smoothing or become a velocity burst. -->
+    <param if="$(arg stable_position_reference_profile)"
+           name="pose_position_lowpass_alpha_max" value="0.28" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="pose_rotation_lowpass_alpha_max" value="0.30" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="translation_error_gain_per_s" value="3.0" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="rotation_error_gain_per_s" value="3.0" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="translation_feedforward_gain" value="0.0" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="rotation_feedforward_gain" value="0.0" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="maximum_linear_velocity_mps" value="0.30" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="maximum_angular_velocity_radps" value="2.0" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="maximum_linear_speed_norm_mps" value="0.30" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="maximum_angular_speed_norm_radps" value="2.0" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="target_linear_speed_limit_mps" value="0.50" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="target_angular_speed_limit_radps" value="3.0" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="position_hold_after_target_loss_s" value="0.40" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="position_hold_topic"
+           value="/shared_teleop/egm_position_hold" />
+  </node>
+  <node pkg="handarm_moveit_demo" type="gesture_isolation_node.py"
+        name="gesture_isolation" output="screen" />
+  <node pkg="handarm_moveit_demo" type="shared_control_node.py"
+        name="shared_control" output="screen" />
+  <node pkg="handarm_moveit_demo" type="moveit_servo_output_adapter.py"
+        name="moveit_servo_output_adapter" output="screen">
+    <param name="geometric_recovery_filter" value="$(arg geometric_recovery_filter)" />
+    <param name="command_input_topic" value="/shared_teleop/assisted_command" />
+    <param name="enable_robot" value="$(arg enable_robot)" />
+    <param name="simulation" value="$(arg simulation)" />
+    <param name="robot_authorization" value="$(arg robot_authorization)" />
+    <param name="calibration_confirmed" value="$(arg calibration_confirmed)" />
+    <param name="mapping_profile" value="$(arg mapping_profile)" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="maximum_linear_velocity_mps" value="0.30" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="maximum_angular_velocity_radps" value="2.0" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="maximum_linear_acceleration_mps2" value="1.5" />
+    <param if="$(arg stable_position_reference_profile)"
+           name="maximum_angular_acceleration_radps2" value="10.0" />
+  </node>
+  <node if="$(eval arg('simulation') and not arg('external_hand'))" pkg="handarm_moveit_demo"
+        type="three_finger_retargeting_node.py"
+        name="three_finger_retargeting" output="screen" required="true">
+    <param name="hand_config"
+           value="$(find handarm_sim_demo)/config/hand_commands.yaml" />
+    <param name="command_topic" value="/controller_gazebo_hand/command" />
+  </node>
+  <node unless="$(arg simulation)" pkg="handarm_moveit_demo"
+        type="mock_three_finger_hand_adapter.py"
+        name="mock_three_finger_hand_adapter" output="screen" />
+  <node if="$(arg enable_logger)" pkg="handarm_moveit_demo" type="teleop_csv_logger.py"
+        name="teleop_csv_logger" output="screen">
+    <param name="output_directory" value="$(arg log_directory)" />
+  </node>
+</launch>
