@@ -27,6 +27,10 @@ def wait_until_ready():
                 '/gazebo' in subscribers.get('/controller_gazebo_hand/command', [])):
             rospy.wait_for_message('/joint_states', JointState, timeout=15)
             rospy.wait_for_service('/full_robot_self_collision_guard/check_state_validity', timeout=90)
+            # MoveGroup advertises its planning services after it loads the plugins.
+            # Keep the beginning of the short clip until the arm can actually follow.
+            rospy.wait_for_service('/get_planning_scene', timeout=90)
+            rospy.wait_for_service('/check_state_validity', timeout=90)
             return
         time.sleep(.1)
     raise RuntimeError('ABB 机械臂和三指手控制器尚未就绪')
