@@ -100,6 +100,7 @@ from perception_hamer.src.teleop_pose_packet import (
     invalidate_stale_teleop_observation,
 )
 from perception_hamer.src.teleop_control_gate import TeleopControlGate
+from perception_hamer.src.rgbd_fingers import open_rgbd_reference
 from perception_hamer.src.imu_calibrated_palm import ImuCalibratedPalmCorrector
 from perception_hamer.src.teleoperation_core_mano_renderer import (
     TeleoperationCoreRenderFrame,
@@ -2836,6 +2837,8 @@ def main() -> int:
                             - previous_control_depth_monotonic,
                         )
                     )
+                    reference_hand = (teleop_control_gate.reference_pose or {}).get("hand_landmarks", {})
+                    reference_rgbd = reference_hand.get("rgbd_fingers") or {}
                     pose_packet_payload = build_live_teleop_packet(
                         result,
                         estimates,
@@ -2859,6 +2862,7 @@ def main() -> int:
                         wrist_depth_mode=args.wrist_depth_mode,
                         include_hand_landmarks=args.finger_landmarks,
                         surface_meter=surface_meter,
+                        finger_colour_reference=reference_rgbd.get("colour_reference"),
                         allow_palm_hull_depth=args.palm_hull_depth,
                         mano_faces=mano_topology,
                     )
@@ -2966,6 +2970,7 @@ def main() -> int:
                             pre_c_finger_samples = []
                         if (
                             len(pre_c_finger_samples) == 4
+                            and (surface_meter is None or open_rgbd_reference(pose_packet_payload.get("hand_landmarks")))
                             and float(
                                 np.max(
                                     np.ptp(

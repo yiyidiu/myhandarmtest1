@@ -74,6 +74,11 @@ def inspect_recording(directory, result):
         with rosbag.Bag(str(directory / 'robot.bag')) as bag:
             for topic, info in bag.get_type_and_topic_info().topics.items():
                 messages[topic] = info.message_count
+            if result.get('hand_mapping') == 'continuous':
+                result['hand_observation_modes'] = sorted({
+                    msg.data for _, msg, _ in bag.read_messages(topics=['/fr3_allegro/hand_gesture'])
+                    if msg.data.startswith('continuous_')
+                })
     except (OSError, rosbag.ROSBagException) as exc:
         result['bag_error'] = str(exc)
     result['messages'] = messages

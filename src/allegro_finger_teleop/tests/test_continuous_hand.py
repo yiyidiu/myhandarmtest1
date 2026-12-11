@@ -86,6 +86,25 @@ class ContinuousGeometryTests(unittest.TestCase):
             actual = self.mapping.step(turned, surface_observation(turned), q, .05)
             np.testing.assert_allclose(actual, expected, atol=1.e-6)
 
+    def test_metacarpal_direction_derivative_and_occluded_hand(self):
+        q = np.array(OPEN)
+        q[12:] += [.17, .12, .2, .1]
+        _, _, _, derivatives = self.model.kinematics(q, thumb_metacarpal=True)
+        for j in range(4):
+            delta = np.eye(16)[12+j]*1.e-6
+            plus = self.model.kinematics(q+delta, thumb_metacarpal=True)[1][3, 0]
+            minus = self.model.kinematics(q-delta, thumb_metacarpal=True)[1][3, 0]
+            np.testing.assert_allclose((plus-minus)/2.e-6, derivatives[3, 0, :, j], atol=1.e-7)
+        opened = self.open_observation['distal_surface_gaps_m']
+        reference = dict(rgbd_fingers=dict(points=self.reference, gaps_m=opened, traceable=[True]*3))
+        mapper = ContinuousHand(self.model, OPEN, self.reference, reference)
+        uncertain = dict(points=opposition((1,)), gaps_m=[None]*3, bounds_m=[[0., None]]*3,
+                         traceable=[False]*3)
+        for stamp in (.05, .10, .50):
+            target = mapper.step(uncertain['points'], dict(rgbd_fingers=uncertain), q, .05,
+                                 measured=q, source_time=stamp)
+            np.testing.assert_array_equal(target, q)
+
     def test_single_middle_finger_and_missing_surface(self):
         q = np.array(OPEN)
         hand = long_hand(1, [.65, .75, .6])

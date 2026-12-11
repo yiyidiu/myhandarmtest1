@@ -172,7 +172,7 @@ class FingerStream:
                     previous = np.clip(measured, self.model.lower, self.model.upper)
                 hand_dt = min(dt, 1/30) if self.hand_interrupted else dt
                 self.q = self.retargeter.step(points, observation, previous, hand_dt, measured=measured,
-                                              restart=self.hand_interrupted or resuming)
+                                              restart=self.hand_interrupted or resuming, source_time=capture)
                 if self.housing_guard is not None:
                     self.q = self.housing_guard.limit_hand(previous, self.q)
             else:

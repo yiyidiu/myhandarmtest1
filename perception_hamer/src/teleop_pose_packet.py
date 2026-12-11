@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from .side_contact_image import visible_pinch_opening
+from .rgbd_fingers import observe_rgbd_fingers
 
 from .finger_observation import (
     finger_shape_signature,
@@ -1007,6 +1008,7 @@ def build_live_teleop_packet(
     include_hand_landmarks: bool = False,
     allow_palm_hull_depth: bool = False,
     surface_meter=None,
+    finger_colour_reference=None,
 ) -> dict:
     """Build one fail-closed pose packet from the configured control frame."""
 
@@ -1206,8 +1208,16 @@ def build_live_teleop_packet(
                 if surface_meter is not None:
                     try:
                         gaps = surface_meter.distances(result.pred_vertices_source_camera_axes)
-                        provenance["hand_landmarks"]["distal_surface_gaps_m"] = gaps.tolist()
-                    except ValueError as exc:
+                        hand = provenance["hand_landmarks"]
+                        hand["distal_surface_gaps_m"] = gaps.tolist()
+                        if hasattr(surface_meter, "pad_radii"):
+                            hand["rgbd_fingers"] = observe_rgbd_fingers(
+                                getattr(frame, "rgb", None), hand.get("image_landmarks_px"),
+                                hand.get("surface_depths_m"), result.pred_keypoints_3d_source_camera_axes,
+                                measured["rotation"], frame.color_intrinsics, surface_meter.pad_radii,
+                                colour=finger_colour_reference, aligned_depth=frame.aligned_depth_raw,
+                                depth_scale=frame.depth_scale_m_per_unit, reconstructed_gaps=gaps)
+                    except (ValueError, RigidTrackingError, np.linalg.LinAlgError) as exc:
                         # A bad finger mesh provides no hand observation for C or control.
                         # Keep the independently measured wrist in this camera packet.
                         del provenance["hand_landmarks"]

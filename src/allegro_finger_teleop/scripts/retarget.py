@@ -96,7 +96,7 @@ class AllegroModel:
              for j in (1, 2, 3)] for f in range(3)])
         self.tcp = coordinate(next(j for j in nodes.values() if j.find("child").get("link") == "palm_tcp").find("origin"), "xyz")
 
-    def kinematics(self, q, contact_site=None, with_middle=False):
+    def kinematics(self, q, contact_site=None, with_middle=False, thumb_metacarpal=False):
         """Joint origins, pad centres and geometric Jacobians in the Allegro palm basis."""
         angles = np.asarray(q).reshape(4, 4, 1)
         moving = matrices(Rotation.from_rotvec((self.axes * angles).reshape(16, 3))).reshape(4, 4, 3, 3)
@@ -120,6 +120,15 @@ class AllegroModel:
         directions = np.stack([proximal, distal], axis=1)
         dir_jac = np.cross(axes[:, None, :, :], directions[:, :, None, :]).transpose(0, 1, 3, 2)
         dir_jac[:, 0] *= (np.arange(4) <= PROXIMAL[:, None])[:, None, :]
+        if thumb_metacarpal:
+            # CMC to MCP is the rigid base segment that carries both thumb hinges.
+            shaft = origins[3, 2]-origins[3, 0]
+            length = np.linalg.norm(shaft)
+            axis = shaft/length
+            directions[3, 0] = axis
+            end_jac = np.cross(axes[3, :2], origins[3, 2]-origins[3, :2]).T
+            dir_jac[3, 0] = 0.
+            dir_jac[3, 0, :, :2] = (np.eye(3)-np.outer(axis, axis)) @ end_jac/length
         result = (origins, directions, pad_jac, dir_jac)
         if contact_site is not None:
             f,site = contact_site

@@ -14,6 +14,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 import numpy as np
 from .finger_observation import visible_calibration_palm
+from .rgbd_fingers import open_rgbd_reference
 
 
 class TeleopControlGate:
@@ -139,6 +140,8 @@ class TeleopControlGate:
             hand = packet.get("hand_landmarks") or {}
             visible_hand = bool(hand) and ("image_landmarks_px" not in hand or
                         visible_calibration_palm(hand, packet.get("measured_wrist_rotation_row_major")))
+            if visible_hand and "rgbd_fingers" in hand:
+                visible_hand = open_rgbd_reference(hand)
             if self._require_hand_landmarks and not visible_hand:
                 return None
             if not calibrate_display():

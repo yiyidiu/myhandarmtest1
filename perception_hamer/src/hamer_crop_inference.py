@@ -557,11 +557,15 @@ class HamerCropInference:
 
     def distal_surface_meter(self, library):
         from .mano_surface_gaps import ManoSurfaceGaps
+        from .rgbd_fingers import distal_radii
         faces = self.mano_faces()
         mano = self._model.mano
         # OpenPose DIP joints of index, middle, ring, followed by the thumb IP.
         joints = mano.joint_map.detach().cpu().numpy()[[7, 11, 15, 3]]
-        return ManoSurfaceGaps(library, faces, mano.lbs_weights.detach().cpu().numpy(), joints)
+        meter = ManoSurfaceGaps(library, faces, mano.lbs_weights.detach().cpu().numpy(), joints)
+        neutral, neutral_joints = self.neutral_mano_geometry(False)
+        meter.pad_radii = distal_radii(neutral, neutral_joints, meter.faces, meter.offsets)
+        return meter
 
     def neutral_mano_geometry(self, is_right: bool) -> Tuple[np.ndarray, np.ndarray]:
         """Return neutral MANO vertices/joints in physical source-camera axes.

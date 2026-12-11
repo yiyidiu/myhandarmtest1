@@ -1,0 +1,313 @@
+"""Measure named distal pads and finger chains from synchronized colour landmarks and D455 depth."""
+from itertools import product
+
+import cv2
+import numpy as np
+from scipy.spatial import cKDTree
+from .rgbd_rigid_tracker import deproject_pixels
+
+
+TIP = np.array([8, 12, 16, 4])
+PALM = np.array([0, 5, 9, 13, 17])
+PARENT = np.array([0, 1, 2, 3, 0, 5, 6, 7, 0, 9, 10, 11, 0, 13, 14, 15, 0, 17, 18, 19])
+CHILD = np.arange(1, 21)
+
+
+def open_rgbd_reference(hand):
+    data = (hand or {}).get("rgbd_fingers") or {}
+    opening = np.asarray(data.get("gaps_m"), dtype=float)
+    visible = np.asarray(data.get("traceable"), dtype=bool)
+    return (visible.shape == (3,) and visible.all() and opening.shape == (3,)
+            and np.isfinite(opening).all() and np.all(opening > 0.))
+
+
+def distal_radii(vertices, joints, faces, offsets):
+    """Radius of each MANO distal phalanx from its mid-shaft cross section, in metres."""
+    radii = []
+    for k, tip in enumerate(TIP):
+        patch = vertices[np.unique(faces[offsets[k]:offsets[k+1]])] - joints[tip]
+        axis = joints[tip] - joints[tip - 1]
+        length = np.linalg.norm(axis)
+        axis = axis / length
+        axial = patch @ axis
+        middle = np.abs(axial + .5*length) <= .25*length
+        radial = patch[middle] - axial[middle, None]*axis
+        if not len(radial):
+            raise ValueError("指端网格缺少横截面")
+        radii.append(np.sqrt(np.mean(np.sum(radial**2, axis=1))))
+    return np.asarray(radii)
+
+
+def fitted_depths(rays, surface, model):
+    """Fit depth along the measured rays with fixed observed bone lengths and a weak MANO depth prior."""
+    valid = np.isfinite(surface)
+    support = PALM[valid[PALM]]
+    if len(support) < 3:
+        return None
+    prior = model[:, 2] + np.median(surface[support] - model[support, 2])
+    z = np.where(valid, surface, prior)
+    lengths = np.linalg.norm(model[CHILD] - model[PARENT], axis=1)
+    # Surface depth is sampled on skin. Allow a bone's depth to adjust against its length.
+    # Missing depth has only the model prior and the two adjoining bones for support.
+    weights = valid.astype(float)
+    prior_weight = .12
+    for _ in range(3):
+        xyz = rays * z[:, None]
+        bones = xyz[CHILD] - xyz[PARENT]
+        norm = np.linalg.norm(bones, axis=1)
+        unit = bones / np.maximum(norm[:, None], 1.e-6)
+        jac = np.zeros((20, 21))
+        jac[np.arange(20), CHILD] = np.sum(unit * rays[CHILD], axis=1)
+        jac[np.arange(20), PARENT] = -np.sum(unit * rays[PARENT], axis=1)
+        diagonal = weights + prior_weight
+        rhs = jac.T @ (norm-lengths) + weights*(z-np.where(valid, surface, z)) + prior_weight*(z-prior)
+        z -= np.linalg.solve(jac.T @ jac + np.diag(diagonal), rhs)
+    return z
+
+
+def colour_reference(chroma, xy):
+    """Separate the measured palm colour from its local background without filling air gaps."""
+    centre = xy[PALM].mean(axis=0)
+    palm = np.zeros(chroma.shape[:2], dtype=np.uint8)
+    inner = np.rint(.65*xy[PALM] + .35*centre).astype(np.int32)
+    cv2.fillConvexPoly(palm, cv2.convexHull(inner), 1)
+    if palm.sum() < 6:
+        return None
+    front = chroma[palm != 0]
+    back = np.vstack((chroma[0], chroma[-1], chroma[:, 0], chroma[:, -1]))
+    f, b = np.median(front, axis=0), np.median(back, axis=0)
+    axis = f-b
+    separation = np.linalg.norm(axis)
+    if separation <= 1.:
+        return None
+    axis /= separation
+    fspread = np.median(np.abs((front-f) @ axis))
+    bspread = np.median(np.abs((back-b) @ axis))
+    if separation <= 2*(fspread+bspread+1.):
+        return None
+    return [f.tolist(), b.tolist()]
+
+
+def pad_pixels(mask, tip, radius):
+    """Skin samples around one distal landmark, connected to its nearest visible skin pixel."""
+    x0, y0 = np.maximum(np.floor(tip-radius).astype(int), 0)
+    x1, y1 = np.minimum(np.ceil(tip+radius+1).astype(int), mask.shape[::-1])
+    if x1 <= x0 or y1 <= y0:
+        return None
+    y, x = np.mgrid[y0:y1, x0:x1]
+    dist = (x-tip[0])**2 + (y-tip[1])**2
+    disk = np.uint8((dist <= radius**2) & (mask[y0:y1, x0:x1] != 0))
+    if not np.any(disk):
+        return None
+    _, labels = cv2.connectedComponents(disk, connectivity=8)
+    nearest = np.argmin(np.where(disk, dist, np.inf))
+    if dist.flat[nearest] > (.5*radius)**2:
+        return None
+    chosen = labels == labels.flat[nearest]
+    return np.column_stack((x[chosen], y[chosen]))
+
+
+def cell_separation(first, second, units):
+    """Metric distance between quantized cells. Bound memory also for close-up, high-resolution hands."""
+    if len(first)*len(second) <= 16384:
+        delta = np.maximum(np.abs(first[:, None]-second[None, :])-1, 0)*units
+        return float(np.sqrt(np.min(np.sum(delta**2, axis=2))))
+    # Integer cell coordinates allow the exact box distance to be obtained by
+    # querying the centre and adjacent lattice offsets. Work grows with the
+    # number of observed pixels, without an all-pairs distance matrix.
+    tree = cKDTree(first*units)
+    best = np.inf
+    for offset in product((-1, 0, 1), repeat=first.shape[1]):
+        nearest, _ = tree.query((second+offset)*units)
+        best = min(best, nearest.min())
+        if best == 0.:
+            break
+    return float(best)
+
+
+def measured_pad_gap(patches, centres_px, centre_depths, radii, focal, depth, scale, origin):
+    """Minimum separation of distinct visible RGB-D skin cells near two fingertips."""
+    pixels = np.unique(np.vstack(patches).astype(int), axis=0)
+    u, v = (pixels-origin).T.astype(int)
+    z = depth[v, u].astype(float)*scale
+    if np.count_nonzero(z) < 6:
+        return None
+    delta = (pixels[:, None]-centres_px)*centre_depths[None, :, None]/focal
+    radial_sq = np.sum(delta**2, axis=2)
+    inside = radial_sq <= radii**2
+    axial = np.sqrt(np.maximum(radii**2-radial_sq, 0.))
+    predicted = centre_depths-axial
+    # Assign each return to one visible surface. A common foreground depth
+    # cannot supply a second surface sample for an occluded fingertip.
+    error = np.where(inside, np.abs(z[:, None]-predicted), np.inf)
+    owner = np.argmin(error, axis=1)
+    best = error[np.arange(len(owner)), owner]
+    sides = [(owner == k) & (best <= radii[k]) & (z > 0) for k in (0, 1)]
+    if min(np.count_nonzero(mask) for mask in sides) < 3:
+        return None
+    a, b = sides
+    # One sample represents one camera pixel and a quantized depth cell.
+    # Do not dilate the silhouette or close a positive background slit.
+    cells = np.column_stack((pixels, depth[v, u].astype(int)))
+    return cell_separation(cells[a], cells[b], np.r_[min(centre_depths)/focal, scale])
+
+
+def pad_centre_depth(k, patch, xy, centre_pixels, projected, radii, surface, z, model,
+                     focal, aligned_depth, depth_scale, origin, palm_depth):
+    """Return the named pad centre depth and whether it has independent support."""
+    i = TIP[k]
+    front = surface[i] if np.isfinite(surface[i]) else z[i]
+    fallback = (front+radii[k], False)
+    if patch is None:
+        return fallback
+    others = np.arange(4) != k
+    offsets = patch[:, None]-centre_pixels[others]
+    distinct = patch[np.all(np.sum(offsets**2, axis=2) > projected[others]**2, axis=1)]
+    if len(distinct) < 3:
+        return fallback
+    if aligned_depth is not None:
+        u, v = (distinct-origin).T.astype(int)
+        data = aligned_depth[v, u].astype(float)*depth_scale
+        valid = (data > .1) & (np.abs(data-palm_depth) < .17)
+        # Transport exclusive front-surface pixels to their cap centre.
+        lateral = (distinct-centre_pixels[k])*data[:, None]/focal
+        axial = np.sqrt(np.maximum(0., radii[k]**2-np.sum(lateral**2, axis=1)))
+        samples = (data+axial)[valid]
+        if len(samples) >= 3:
+            q20, mid, q80 = np.percentile(samples, [20, 50, 80])
+            if q80-q20 < .016:
+                return mid, True
+    # A separately sampled 5x5 depth patch can support a narrow tip whose
+    # own surface did not produce enough stereo returns.
+    for j in (i, i-1):
+        if (np.isfinite(surface[j]) and
+                np.all(np.linalg.norm(xy[j]-centre_pixels[others], axis=1) > projected[others]+2.)):
+            return surface[j]+(z[i]-z[j])+radii[k], True
+    if np.isfinite(surface[i]):
+        for j in (i-1, i-2):
+            reach = np.linalg.norm(np.diff(model[j:i+1], axis=0), axis=1).sum()
+            if (np.isfinite(surface[j]) and np.linalg.norm(xy[j]-xy[i]) > 5.
+                    and abs(surface[i]-surface[j]) <= reach):
+                return surface[i]+radii[k], True
+    return fallback
+
+
+def observe_rgbd_fingers(rgb, pixels, depths, model_camera, rotation, intrinsics, radii, image_origin=(0, 0),
+                         colour=None, aligned_depth=None, depth_scale=None, reconstructed_gaps=None):
+    """Return wrist-local articulation and metric per-pair apertures, with missing observations explicit."""
+    xy = np.asarray(pixels, dtype=float)
+    surface = np.asarray(depths, dtype=float)
+    model = np.asarray(model_camera, dtype=float)
+    if (xy.shape != (21, 2) or surface.shape != (21,) or model.shape != (21, 3)
+            or not np.isfinite(xy).all() or not np.isfinite(model).all()
+            or rgb is None or rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] != 3):
+        return None
+    if aligned_depth is not None and (aligned_depth.shape != rgb.shape[:2] or depth_scale is None
+                                      or not np.isfinite(depth_scale) or depth_scale <= 0):
+        return None
+    focal = np.array([intrinsics['fx'], intrinsics['fy']])
+    rays = deproject_pixels(xy, np.ones(21), intrinsics)
+    z = fitted_depths(rays, surface, model)
+    if z is None or not np.isfinite(z).all() or np.any(z <= 0):
+        return None
+    anchors = PALM[np.isfinite(surface[PALM])]
+    model_depth = model[:, 2] + np.median(surface[anchors]-model[anchors, 2])
+    # RGB joints locate the bone in the image. Use anatomical relative depth for the
+    # skeleton; D455 returns the nearest skin, not the centre of an occluded joint.
+    xyz = rays * model_depth[:, None]
+    local = (xyz - xyz[0]) @ np.asarray(rotation).reshape(3, 3)
+    # Crop in image coordinates, equally for a native frame or a losslessly cropped one.
+    projected = radii * focal.mean() / z[TIP]
+    long_axis = xy[9]-xy[0]
+    palm_length = np.linalg.norm(long_axis)
+    if palm_length < 1.:
+        return None
+    across_spacing = np.abs(np.cross(long_axis/palm_length, np.diff(xy[[5, 9, 13, 17]], axis=0)))
+    # When adjacent knuckles project inside one finger half-width, the colour
+    # ray cannot reliably associate a bent distal chain with its named root.
+    separate = across_spacing >= np.maximum(projected[:3], projected[[1, 2, 2]])
+    traceable = np.array([separate[0], separate[0] and separate[1], separate[1] and separate[2]])
+    margin = int(np.ceil(3*projected.max()))
+    pixel = xy-np.asarray(image_origin)
+    lo = np.maximum(np.floor(pixel.min(axis=0)-margin).astype(int), 0)
+    hi = np.minimum(np.ceil(pixel.max(axis=0)+margin+1).astype(int), rgb.shape[1::-1])
+    if np.any(hi <= lo):
+        return None
+    chroma = cv2.cvtColor(rgb[lo[1]:hi[1], lo[0]:hi[0]], cv2.COLOR_RGB2YCrCb)[:, :, 1:].astype(np.float32)
+    if colour is None:
+        colour = colour_reference(chroma, pixel-lo)
+    if colour is None:
+        return None
+    palette = np.asarray(colour, dtype=np.float32)
+    if palette.shape != (2, 2) or not np.isfinite(palette).all():
+        return None
+    front, back = palette
+    mask = np.uint8((chroma-(front+back)*.5) @ (front-back) > 0.)
+    if aligned_depth is not None:
+        depth_roi = aligned_depth[lo[1]:hi[1], lo[0]:hi[0]].astype(float)*depth_scale
+        reach = np.linalg.norm(model-model[0], axis=1).max()
+        near = np.abs(depth_roi-model_depth[0]) <= reach
+        # Depth may exclude a background return. A nearby surface by itself
+        # never turns visibly different background between the pads into skin.
+        mask &= np.uint8((depth_roi == 0) | near)
+    patches, centre_pixels = [], []
+    for k, i in enumerate(TIP):
+        patch = pad_pixels(mask, pixel[i]-lo, projected[k])
+        if patch is not None:
+            patch = patch + lo + np.asarray(image_origin)
+        patches.append(patch)
+        centre_pixels.append(xy[i] if patch is None else patch.mean(axis=0))
+    centre_pixels = np.asarray(centre_pixels)
+    depth_observations = [pad_centre_depth(k, patch, xy, centre_pixels, projected, radii, surface, z, model,
+                                         focal, aligned_depth, depth_scale, np.asarray(image_origin), model_depth[0])
+                          for k, patch in enumerate(patches)]
+    centre_depths, supported = zip(*depth_observations)
+    centres = deproject_pixels(centre_pixels, np.asarray(centre_depths), intrinsics)
+    gaps, bounds = [], []
+    for k, i in enumerate(TIP[:3]):
+        if not traceable[k]:
+            gaps.append(None)
+            bounds.append([0., None])
+            continue
+        projected_dist = np.linalg.norm(xy[i]-xy[4])
+        min_projected = max(0., projected_dist-projected[k]-projected[3])*min(z[i], z[4])/focal.max()
+
+        if not (supported[k] and supported[3]):
+            # A partial silhouette can supply only a lower bound. A MANO prior
+            # may be used if distinct measured distal chains corroborate it.
+            # Fully superposed projected pads do not identify a rear surface.
+            known = (projected_dist > abs(projected[k]-projected[3])+1 and
+                     np.isfinite(surface[i-1]) and np.isfinite(surface[3]) and
+                     np.linalg.norm(xy[i-1]-xy[3]) > 5.)
+            if known and reconstructed_gaps is not None:
+                # Endpoint depths can differ from their measured distal knuckles
+                # by at most their bone lengths (with the cap extent at either end).
+                reaches = np.linalg.norm(model[[i, 4]]-model[[i-1, 3]], axis=1)
+                axial_floor = abs(surface[i-1]-surface[3])-reaches.sum()-radii[k]-radii[3]
+                lower = np.hypot(min_projected, max(axial_floor, 0.))
+                estimate = max(0., np.linalg.norm(centres[k]-centres[3])-radii[k]-radii[3])
+                lo, hi = sorted([float(estimate), float(reconstructed_gaps[k])])
+                bounds.append([max(lower, lo), max(lower, hi)])
+            else:
+                bounds.append([float(min_projected), None])
+            gaps.append(None)
+            continue
+        sphere_gap = max(0., np.linalg.norm(centres[k]-centres[3])-radii[k]-radii[3])
+        if projected_dist <= 2.*(projected[k]+projected[3]):
+            # Preserve a directly visible air gap even when the round approximation overlaps.
+            visible_gap = cell_separation(patches[k], patches[3], min(z[i], z[4])/focal)
+            if aligned_depth is not None:
+                pair = np.array([k, 3])
+                observed = measured_pad_gap((patches[k], patches[3]), centre_pixels[pair],
+                                            np.asarray(centre_depths)[pair], radii[pair], focal,
+                                            aligned_depth, depth_scale, np.asarray(image_origin))
+                if observed is not None:
+                    axial_gap = abs(centre_depths[k]-centre_depths[3])-radii[k]-radii[3]
+                    sphere_gap = max(axial_gap, min(sphere_gap, observed))
+        else:
+            visible_gap = min_projected
+        gap = float(max(sphere_gap, visible_gap))
+        gaps.append(gap)
+        bounds.append([gap, gap])
+    return dict(points=local.tolist(), gaps_m=gaps, bounds_m=bounds,
+                traceable=traceable.tolist(), colour_reference=colour)
