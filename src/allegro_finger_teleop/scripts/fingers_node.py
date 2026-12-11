@@ -59,7 +59,7 @@ def enable_grasp_impedance(names, gains):
 
 def main():
     rospy.init_node("allegro_fingers")
-    pinch_references = load_pinch_profile(os.environ.get('FR3_PINCH_PROFILE'))
+    pinch_references = None
     mode = rospy.get_param("~source")
     names = rospy.get_param(NS + "/hand_controller/joints")
     description = rospy.get_param("/robot_description")
@@ -118,6 +118,7 @@ def main():
     housing_guard = SelfClearance(description, arm_names + names)
     object_pinch = None
     if rospy.has_param("~grasp_gains"):
+        pinch_references = load_pinch_profile(os.environ.get('FR3_PINCH_PROFILE'))
         gains = rospy.get_param("~grasp_gains")
         enable_grasp_impedance(names, gains)
         object_pinch = ObjectPinch(model, [gains[n]["p"] for n in names], rospy.get_param("~pad_preload_n"))
@@ -152,12 +153,7 @@ def main():
             accepted += 1
             if mode == "replay":
                 rospy.set_param(NS + "/replay_accepted_frames", accepted)
-            unresolved = (stream.side_pinch.partner is None and
-                          (stream.side_pinch.evaluating_single_pair or
-                           (stream.shape.edge_on and stream.shape.hidden_partners.any())))
-            if unresolved:
-                rospy.logwarn_throttle(2., "手指根部在画面中重叠。稍微转回手掌，确认捏合手指后可再转腕。")
-            gesture.publish("pinch_unresolved" if unresolved and not stream.retargeter.contacts else stream.retargeter.gesture)
+            gesture.publish(stream.retargeter.status)
             if result.points is not None and cloud.get_num_connections():
                 header = Header(frame_id="human_wrist_qb0", stamp=rospy.Time.from_sec(float(packet["stamp"])))
                 capture = int(packet["timing"]["capture_sequence"])

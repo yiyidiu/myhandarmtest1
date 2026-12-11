@@ -2,8 +2,10 @@
 import unittest
 import numpy as np
 
-from test_retarget import FingerStream, HUMAN, OPEN, Retargeter, human_hand, load_robot, settle, unit
+from test_retarget import HUMAN, OPEN, Retargeter, human_hand, load_robot, settle, unit
 from test_wrist_hand import long_hand
+from impedance_hand import ImpedanceHand
+from retarget import MIDDLE_WEIGHTS
 
 
 def aim_finger(points, chain, target):
@@ -55,7 +57,8 @@ def retained_ring_pose(index=0., middle=0., join_middle=False):
 class FingertipGraphTest(unittest.TestCase):
     def test_quiet_thumb_filter_is_independent_of_moving_index(self):
         def trajectory(index_moving):
-            stream = FingerStream(self.model, OPEN)
+            stream = ImpedanceHand(self.model, OPEN, self.open, {"hand_landmarks": {}},
+                                   MIDDLE_WEIGHTS, None, None, None)
             raw = np.asarray(OPEN).copy()
             output = raw.copy()
             rows = []

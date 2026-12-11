@@ -1006,6 +1006,7 @@ def build_live_teleop_packet(
     mano_faces: Any = None,
     include_hand_landmarks: bool = False,
     allow_palm_hull_depth: bool = False,
+    surface_meter=None,
 ) -> dict:
     """Build one fail-closed pose packet from the configured control frame."""
 
@@ -1185,10 +1186,11 @@ def build_live_teleop_packet(
                 provenance["hand_landmarks"]["primary_image_landmarks_px"] = primary_pixels.tolist()
                 provenance["hand_landmarks"]["primary_surface_depths_m"] = finger_surface_depths(
                     primary_pixels, frame.aligned_depth_raw, frame.depth_scale_m_per_unit, wrist[2])
-                opening = visible_pinch_opening(getattr(frame, "rgb", None), primary_pixels,
-                                                local, measured["rotation"])
-                if opening is not None:
-                    provenance["hand_landmarks"]["side_contact_loop"] = opening
+                if surface_meter is None:
+                    opening = visible_pinch_opening(getattr(frame, "rgb", None), primary_pixels,
+                                                    local, measured["rotation"])
+                    if opening is not None:
+                        provenance["hand_landmarks"]["side_contact_loop"] = opening
                 if "finger_image_landmarks_px" in estimates:
                     xy = estimates["finger_image_landmarks_px"]
                     provenance["hand_landmarks"]["image_landmarks_px"] = xy
@@ -1201,6 +1203,15 @@ def build_live_teleop_packet(
                         if signature is not None:
                             provenance["hand_landmarks"]["shape_signatures"] = [
                                 signature.tolist(), estimates["finger_shape_signature"]]
+                if surface_meter is not None:
+                    try:
+                        gaps = surface_meter.distances(result.pred_vertices_source_camera_axes)
+                        provenance["hand_landmarks"]["distal_surface_gaps_m"] = gaps.tolist()
+                    except ValueError as exc:
+                        # A bad finger mesh provides no hand observation for C or control.
+                        # Keep the independently measured wrist in this camera packet.
+                        del provenance["hand_landmarks"]
+                        provenance["finger_surface_error"] = str(exc)
     return {
         **provenance, "schema": "handarm_hamer_pose_v1",
         "session_id": str(session_id), "sequence": int(sequence),

@@ -134,6 +134,13 @@ class AllegroModel:
         return result
 
 
+def palm_basis(reference):
+    forward = unit(reference[9] - reference[0])
+    side = reference[13] - reference[5]
+    side = unit(side - (side @ forward) * forward)
+    return np.column_stack((np.cross(side, forward), side, forward))
+
+
 def human_features(points):
     fingers = points[HUMAN]
     return fingers[:, 3], np.stack([unit(fingers[ROWS, [1, 1, 1, 2]] - fingers[ROWS, [0, 0, 0, 1]]),
@@ -182,10 +189,7 @@ class Retargeter:
     def __init__(self, model, open_q, reference, middle_weights=MIDDLE_WEIGHTS):
         self.model = model
         self.open_q = np.asarray(open_q)
-        forward = unit(reference[9] - reference[0])
-        side = reference[13] - reference[5]
-        side = unit(side - (side @ forward) * forward)
-        self.basis = np.column_stack((np.cross(side, forward), side, forward))
+        self.basis = palm_basis(reference)
         reference = reference @ self.basis
         self.width = np.linalg.norm(reference[17] - reference[5])
         self.human_open, directions = human_features(reference)

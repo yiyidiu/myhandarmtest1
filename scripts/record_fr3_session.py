@@ -123,7 +123,7 @@ def revision():
             changed = bool(subprocess.check_output(['git', 'status', '--porcelain', '--', '.'], cwd=ROOT))
             return commit, changed
     archived = (ROOT / 'reproduction/fr3/source-revision.txt').read_text().strip()
-    return (archived if len(archived) == 40 else 'fr3-allegro-teleop-v2026.12.08'), None
+    return (archived if len(archived) == 40 else 'continuous-hand-20261211-unversioned'), None
 
 
 def main():
@@ -171,6 +171,7 @@ def main():
     screen = robot = clock = None
     code, changed = revision()
     result = {
+        'hand_mapping': env.get('FR3_HAND_MAPPING', 'continuous'),
         'mode': mode, 'wrist': env.get('FR3_WRIST_OBSERVATION', 'baseline'),
         'control_point': env.get('FR3_CONTROL_POINT', 'wrist'), 'scene': Path(env['FR3_WORLD']).name,
         'code': code, 'code_had_uncommitted_changes': changed,

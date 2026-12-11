@@ -15,6 +15,9 @@ case "${FR3_WRIST_OBSERVATION:-baseline}" in
   qb0) mode=wrist-center-offset; extra=(--pure-view-correction) ;;
   *) echo "未知手腕观测模式" >&2; exit 2 ;;
 esac
+if [[ "${FR3_HAND_MAPPING:-continuous}" == continuous ]]; then
+  extra+=(--finger-surface-library "$project/.build/devel/lib/libfr3_arm_clearance.so")
+fi
 if [[ -n "${TELEOP_WRIST_DIAGNOSTICS_DIRECTORY:-}" ]]; then
   extra+=(--experiment DEV_HAMER_6DOF_OBSERVATION --experiment-jsonl-only --output-root "$TELEOP_WRIST_DIAGNOSTICS_DIRECTORY")
 fi

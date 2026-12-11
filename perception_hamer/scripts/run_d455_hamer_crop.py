@@ -1621,6 +1621,7 @@ def _parse_args() -> argparse.Namespace:
                         help="optional handarm_hamer_pose_v1 destination; empty disables UDP")
     parser.add_argument("--teleop-udp-port", type=int, default=5010)
     parser.add_argument("--palm-hull-depth", action="store_true", help="Recover sparse centre depth from measured pixels inside the same palm.")
+    parser.add_argument("--finger-surface-library", help="Measure MANO distal-surface gaps with this FCL library")
     parser.add_argument("--finger-landmarks", action="store_true",
                         help="transmit same-frame wrist-local OpenPose landmarks and bind C to one hand")
     parser.add_argument(
@@ -1705,7 +1706,8 @@ def _prepare_live_model(runner, args, ring_orientation_source):
             "control reference: legacy MANO joint 0 + MCP palm axes",
             flush=True,
         )
-    return warmup_s, mano_topology, wrist_definitions
+    surface_meter = runner.distal_surface_meter(args.finger_surface_library) if args.finger_surface_library else None
+    return warmup_s, mano_topology, wrist_definitions, surface_meter
 
 
 def main() -> int:
@@ -1954,7 +1956,7 @@ def main() -> int:
             observation_directory.mkdir(parents=True, exist_ok=True)
             observation_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sensor-snapshot")
         if robot_ready_path is None:
-            warmup_s, mano_topology, wrist_definitions = _prepare_live_model(
+            warmup_s, mano_topology, wrist_definitions, surface_meter = _prepare_live_model(
                 runner, args, ring_orientation_source)
         # Native RealSense/SQLite workers inherit the calling thread's CPU
         # set. Keep them off the inference cores, then restore only this
@@ -2014,7 +2016,7 @@ def main() -> int:
             while True:
                 attempts += 1
                 if model_startup is not None and model_startup.done():
-                    warmup_s, mano_topology, wrist_definitions = model_startup.result()
+                    warmup_s, mano_topology, wrist_definitions, surface_meter = model_startup.result()
                     model_startup = None
                 robot_ready = robot_ready_path is None or robot_ready_path.is_file()
                 startup_ready = robot_ready and model_startup is None
@@ -2856,6 +2858,7 @@ def main() -> int:
                         depth_filter=wrist_depth_filter,
                         wrist_depth_mode=args.wrist_depth_mode,
                         include_hand_landmarks=args.finger_landmarks,
+                        surface_meter=surface_meter,
                         allow_palm_hull_depth=args.palm_hull_depth,
                         mano_faces=mano_topology,
                     )

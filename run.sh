@@ -10,11 +10,8 @@ follow=true
 record=auto
 scene=motion_only
 export FR3_WRIST_OBSERVATION="${FR3_WRIST_OBSERVATION:-baseline}"
-# Defaults used by the live workstation. An explicitly empty profile enables
-# per-operator calibration from frontal pinches.
 export FR3_CONTROL_POINT="${FR3_CONTROL_POINT:-wrist}"
 export TELEOP_CAMERA_RESOLUTION="${TELEOP_CAMERA_RESOLUTION:-640x480}"
-export FR3_PINCH_PROFILE="${FR3_PINCH_PROFILE-$project/src/allegro_finger_teleop/config/left-pinch.json}"
 export FR3_RECORD_OBSERVATIONS="${FR3_RECORD_OBSERVATIONS:-true}"
 export FR3_RECORD_RGBD="${FR3_RECORD_RGBD:-false}"
 export FR3_RECORD_BUDGET_MINUTES="${FR3_RECORD_BUDGET_MINUTES:-2}"
@@ -35,7 +32,7 @@ for option in "$@"; do
     --impedance-grasp) scene=allegro_impedance ;;
     -h|--help)
       echo './run.sh [--prepare] [--record|--record-rgbd|--no-recording] [--qb0] [--impedance-grasp|--grasp-scene|--pouring-scene|--stacking-scene|--empty-scene] [--replay] [--headless] [--fingers-only]'
-      echo '默认场景仅有 FR3 与 Allegro 左手。实时启动默认录制。张开左手，在相机提示就绪后按 C。--qb0 选择腕环中心深度补偿。'
+      echo '默认使用连续手形与指端间隙映射。实时启动默认录制。张开左手，在相机提示就绪后按 C。--qb0 选择腕环中心深度补偿。'
       echo '--prepare 准备本机运行环境和模型，完成后退出。--prepare --replay 只准备仿真和回放。'
       echo '--record 保存屏幕视频和控制记录；--record-rgbd 额外保存完整彩色、深度原始帧，用于专项诊断。'
       echo '--impedance-grasp 使用单线轴和手指关节阻抗。与 --replay 搭配可观看合成的抓起、放回演示，无需 D455。'
@@ -43,6 +40,13 @@ for option in "$@"; do
     *) echo "无法识别参数 $option" >&2; exit 2 ;;
   esac
 done
+if [[ "$scene" == allegro_impedance ]]; then
+  export FR3_HAND_MAPPING=object_impedance
+  export FR3_PINCH_PROFILE="${FR3_PINCH_PROFILE-$project/src/allegro_finger_teleop/config/left-pinch.json}"
+else
+  export FR3_HAND_MAPPING=continuous
+  unset FR3_PINCH_PROFILE
+fi
 if [[ "$record" == auto ]]; then
   if [[ "$mode" == live ]]; then record=true; else record=false; fi
 fi

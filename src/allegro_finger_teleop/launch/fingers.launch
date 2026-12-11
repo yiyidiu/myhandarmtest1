@@ -53,6 +53,7 @@
   </node>
   <node if="$(eval arg('source') == 'live')" pkg="allegro_finger_teleop" type="fingers_camera.sh"
         name="allegro_camera" args="$(arg port)" output="screen" required="true">
+    <env name="FR3_HAND_MAPPING" value="$(eval 'object_impedance' if arg('impedance_grasp') else 'continuous')"/>
     <env name="FR3_CAMERA_READY_FILE" value="$(arg camera_ready_file)"/>
   </node>
   <node if="$(eval arg('gui') and arg('source') == 'live')" pkg="allegro_finger_teleop"

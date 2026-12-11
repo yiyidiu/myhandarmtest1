@@ -8,13 +8,33 @@ PALM = [0, 5, 9, 13, 17]
 CHAINS = np.vstack((HUMAN, [17, 18, 19, 20]))
 
 
-class HandShape:
-    def __init__(self, reference, observation=None, wrist_rotation=None):
+class PalmRegistration:
+    """Register only the five palm anchors and retain the operator's C-frame bone lengths."""
+    def __init__(self, reference):
         self.reference = reference.copy()
-        self.held = reference.copy()
         self.palm = reference[PALM] - reference[PALM].mean(axis=0)
         self.lengths = np.linalg.norm(np.diff(reference[CHAINS], axis=1), axis=2)
         self.width = np.linalg.norm(reference[5]-reference[17])
+
+    def register(self, points):
+        """Fit only wrist/MCP anchors. Never fit a rotating palm using moving fingertips."""
+        palm = points[PALM] - points[PALM].mean(axis=0)
+        u, s, vt = np.linalg.svd(palm.T @ self.palm)
+        if s[1] < .012*s[0] or s[0] < 1e-6:
+            raise ValueError("掌骨坐标退化，等待可用手形")
+        u[:, -1] *= np.linalg.det(u @ vt)
+        to_reference = u @ vt
+        directions = unit(np.diff(points[CHAINS], axis=1)) @ to_reference
+        candidate = self.reference.copy()
+        candidate[CHAINS[:, 1:]] = (self.reference[CHAINS[:, :1]] +
+                                     np.cumsum(self.lengths[..., None]*directions, axis=1))
+        return candidate, to_reference
+
+
+class HandShape(PalmRegistration):
+    def __init__(self, reference, observation=None, wrist_rotation=None):
+        super().__init__(reference)
+        self.held = reference.copy()
         self.depth_bias = np.full((len(CHAINS), 3), np.nan)
         self.base_depth_bias = np.full(len(CHAINS), np.nan)
         self.depth_axis = np.zeros((len(CHAINS), 3))
@@ -60,20 +80,6 @@ class HandShape:
                 self.last_image = np.repeat(np.asarray(observation["image_landmarks_px"])[None], len(CHAINS), axis=0)
                 self.anchor_depth(reference, np.asarray(wrist_rotation).reshape(3, 3)[2],
                                   observation, np.ones(len(CHAINS), dtype=bool))
-
-    def register(self, points):
-        """Fit only wrist/MCP anchors. Never fit a rotating palm using moving fingertips."""
-        palm = points[PALM] - points[PALM].mean(axis=0)
-        u, s, vt = np.linalg.svd(palm.T @ self.palm)
-        if s[1] < .012*s[0] or s[0] < 1e-6:
-            raise ValueError("掌骨坐标退化，等待可用手形")
-        u[:, -1] *= np.linalg.det(u @ vt)
-        to_reference = u @ vt
-        directions = unit(np.diff(points[CHAINS], axis=1)) @ to_reference
-        candidate = self.reference.copy()
-        candidate[CHAINS[:, 1:]] = (self.reference[CHAINS[:, :1]] +
-                                     np.cumsum(self.lengths[..., None]*directions, axis=1))
-        return candidate, to_reference
 
     def image_view(self, to_reference, wrist_rotation, pixels):
         xy = np.asarray(pixels, dtype=float)

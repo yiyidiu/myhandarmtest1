@@ -27,6 +27,8 @@ class SelfClearance:
         self.lib.fr3_guard_allows.restype = ctypes.c_int
         self.lib.fr3_thumb_housings_allow.argtypes = [ctypes.c_void_p, vector, vector]
         self.lib.fr3_thumb_housings_allow.restype = ctypes.c_int
+        self.lib.fr3_thumb_housing_clearance.argtypes = [ctypes.c_void_p, vector]
+        self.lib.fr3_thumb_housing_clearance.restype = ctypes.c_double
         self.handle = self.lib.fr3_guard_new(description.encode(), " ".join(joint_names).encode())
         if not self.handle:
             raise ValueError("无法加载臂手碰撞几何")
@@ -59,6 +61,27 @@ class SelfClearance:
 
     def allows(self, previous, future):
         return bool(self.handle and self.lib.fr3_guard_allows(self.handle, previous, future))
+
+    def housing_residual(self, hand):
+        """Distance to the closest rigid thumb/palm housing. Ignore common arm motion."""
+        state = np.r_[np.zeros(7), hand]
+        distance = self.lib.fr3_thumb_housing_clearance(self.handle, state)
+        if not np.isfinite(distance):
+            raise ValueError("无法计算机械手外壳间隙")
+        jac = np.zeros(16)
+        # Plan away from the swept guard's 3 mm boundary, which remains authoritative.
+        planning_clearance = .006
+        if distance >= planning_clearance:
+            return 0., jac
+        delta = 1.e-4
+        for j in (0, 4, 8, 12, 13, 14, 15):
+            state[7+j] += delta
+            plus = self.lib.fr3_thumb_housing_clearance(self.handle, state)
+            state[7+j] -= 2*delta
+            minus = self.lib.fr3_thumb_housing_clearance(self.handle, state)
+            state[7+j] += delta
+            jac[j] = (minus-plus)/(2*delta)
+        return planning_clearance-distance, jac
 
     def limit_hand(self, previous, goal):
         """Keep the thumb clear of rigid housings while the other phalanges continue."""

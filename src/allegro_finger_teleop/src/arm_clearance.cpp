@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -194,4 +195,15 @@ extern "C" int fr3_thumb_housings_allow(void* handle, const double* a, const dou
   } catch (...) {
     return 0;
   }
+}
+
+extern "C" double fr3_thumb_housing_clearance(void* handle, const double* q) {
+  try {
+    auto* guard = static_cast<Guard*>(handle);
+    std::vector<double> distances;
+    guard->distances(q, guard->thumb_housings, distances);
+    if (!distances.empty())
+      return *std::min_element(distances.begin(), distances.end());
+  } catch (...) {}
+  return std::numeric_limits<double>::quiet_NaN();
 }

@@ -555,6 +555,14 @@ class HamerCropInference:
             raise HamerInferenceError("loaded MANO model has invalid triangle faces")
         return faces.copy()
 
+    def distal_surface_meter(self, library):
+        from .mano_surface_gaps import ManoSurfaceGaps
+        faces = self.mano_faces()
+        mano = self._model.mano
+        # OpenPose DIP joints of index, middle, ring, followed by the thumb IP.
+        joints = mano.joint_map.detach().cpu().numpy()[[7, 11, 15, 3]]
+        return ManoSurfaceGaps(library, faces, mano.lbs_weights.detach().cpu().numpy(), joints)
+
     def neutral_mano_geometry(self, is_right: bool) -> Tuple[np.ndarray, np.ndarray]:
         """Return neutral MANO vertices/joints in physical source-camera axes.
 
