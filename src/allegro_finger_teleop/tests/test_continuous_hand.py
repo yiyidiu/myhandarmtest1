@@ -107,6 +107,96 @@ class ContinuousGeometryTests(unittest.TestCase):
         q = mapping.step(hand, inconsistent, q, .05, measured=q)
         self.assertGreater(distances(mapping.model, mapping.model.forward(q, False))[0][2], 0.)
 
+    def test_distant_depth_changes_do_not_pull_open_fingers(self):
+        # The palm and bones move rigidly. Only the colour endpoints and
+        # measured skin distances vary, as in an open hand crossing the camera.
+        ref = observed(self.reference)
+        mapping = ContinuousHand(self.model, OPEN, self.reference, ref)
+        q = np.array(OPEN)
+        rotation = np.array([[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]])
+        moved = self.reference @ rotation + [.03, .12, -.01]
+        for sign in (1., -1., 1.):
+            image = moved.copy()
+            image[8::4, 1] += .003*sign
+            sample = observed(image, ref["distal_surface_gaps_m"]-.01*sign)
+            for _ in range(4):
+                q = mapping.step(moved, sample, q, .05, measured=q)
+            np.testing.assert_allclose(q, OPEN, atol=.001)
+
+    def test_thumb_crosses_open_palm_before_it_is_hidden(self):
+        mapping = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference))
+        tucked = self.reference.copy()
+        aim_finger(tucked, HUMAN[3], [.035, .006, .073])
+        outside = closed_hand([.075, -.012, .072])
+        q = np.array(OPEN)
+        for _ in range(25):
+            q = mapping.step(tucked, observed(tucked), q, .05, measured=q)
+        bones, pads = mapping.model.forward(q, False)[:2]
+        self.assertTrue(np.all((pads[:-1]-bones[:-1, 0]) @ mapping.robot_axes[2] > 0.))
+        # Occlusion makes the final thumb estimates look identical. The
+        # preceding entry and actual release distinguish the two closures.
+        for inside in (True, False):
+            for _ in range(45):
+                q = mapping.step(outside, observed(outside, [0., .002, .018]), q, .05, measured=q)
+            bones, pads = mapping.model.forward(q, False)[:2]
+            side = (bones[:-1, 1]-pads[-1]) @ mapping.robot_axes[0]
+            self.assertTrue(np.all(side > 0.) if inside else np.all(side < 0.))
+            self.assertTrue(np.all((pads[:-1]-bones[:-1, 0]) @ mapping.robot_axes[2] < 0.))
+            for _ in range(35):
+                q = mapping.step(self.reference, observed(self.reference), q, .05, measured=q)
+
+    def test_one_overlapping_patch_cannot_close_two_fingers(self):
+        hand = opposition((1,))
+        sample = observed(hand)
+        xy = hand[:, 1:]*750. + [260., 150.]
+        swapped = xy.copy()
+        swapped[6:9], swapped[10:13] = xy[10:13], xy[6:9]
+        sample.update(primary_image_landmarks_px=xy, image_landmarks_px=swapped,
+                      primary_surface_depths_m=[.75]*21, surface_depths_m=[.75]*21)
+        sample["rgbd_fingers"].update(traceable=[False]*3, visible_slit=[False]*3,
+                                      gaps_m=[None]*3, bounds_m=[[0., None]]*3)
+        mapping = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference),
+                                 contact_travel=.0024)
+        q = np.array(OPEN)
+        for _ in range(30):
+            q = mapping.step(hand, sample, q, .05, measured=q)
+        gaps = distances(mapping.model, mapping.model.forward(q, False))[0]
+        self.assertLessEqual(gaps[1], 0.)
+        self.assertTrue(np.all(gaps[[0, 2]] > 0.))
+
+        # A clear slit ends the inferred contact even if the skeletal
+        # projections have not moved yet.
+        sample["rgbd_fingers"].update(traceable=[False, True, False], visible_slit=[False, True, False],
+                                      gaps_m=[None, .003, None],
+                                      bounds_m=[[0., None], [.003, .003], [0., None]])
+        q = mapping.step(hand, sample, q, .05, measured=q)
+        self.assertGreater(distances(mapping.model, mapping.model.forward(q, False))[0][1], 0.)
+
+    def test_collapsed_thumb_projection_needs_depth_support(self):
+        # The second tracker jumps off the thumb and its fitted last bone
+        # collapses. Confirm the named pair from the remaining depth rays.
+        hand = opposition((0,))
+        hand[4] = hand[8]+unit(hand[4]-hand[8])*.004
+        projected = hand.copy()
+        projected[4] = projected[3]+unit(projected[4]-projected[3])*.003
+        image = projected[:, 1:]*900.
+        image[4] += [100., 0.]
+        sample = observed(hand)
+        sample.update(primary_image_landmarks_px=hand[:, 1:]*900., image_landmarks_px=image,
+                      primary_surface_depths_m=[.7]*21, surface_depths_m=[.7]*21)
+        sample["rgbd_fingers"].update(points=projected, traceable=[False]*3, visible_slit=[False]*3,
+                                       gaps_m=[None]*3, bounds_m=[[0., None]]*3)
+        for z, touching in ((.7, True), (.76, False)):
+            sample["primary_surface_depths_m"][8] = z
+            mapper = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference),
+                                    contact_travel=.0024)
+            q = np.array(OPEN)
+            for _ in range(21):
+                q = mapper.step(hand, sample, q, .05, measured=q)
+            gaps = distances(mapper.model, mapper.model.forward(q, False))[0]
+            self.assertEqual(gaps[0] <= 0., touching)
+            self.assertTrue(np.all(gaps[1:] > 0.))
+
     def test_inside_thumb_stays_in_place_until_fingers_begin_to_open(self):
         ref = observed(self.reference)
         hand = closed_hand([.035, .006, .073])
@@ -146,6 +236,33 @@ class ContinuousGeometryTests(unittest.TestCase):
         for _ in range(24):
             q = mapper.step(hand, fist, q, .05, measured=q)
         self.assertTrue((q[:12].reshape(3, 4)[:, 1:].sum(axis=1) > np.pi).all())
+
+    def test_outer_thumb_waits_for_feedback_even_beside_the_whole_row(self):
+        mapper = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference))
+        # The long fingers can curl with the thumb still extended.
+        extended = closed_hand([.04, -.07, .08])
+        q = np.array(OPEN)
+        for _ in range(16):
+            q = mapper.step(extended, observed(extended, [.02, .04, .05]), q, .06, measured=q)
+        bones, pads = mapper.model.forward(q, False)[:2]
+        self.assertLess((pads[-1]-bones[0, 0]) @ mapper.robot_axes[1], -mapper.radii[0])
+        self.assertTrue(np.all((pads[:-1]-bones[:-1, 0]) @ mapper.robot_axes[2] < 0.))
+        mapper = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference))
+        # At the start of an outer fist, the observed thumb can be entirely
+        # beyond the finger roots, with the skin estimates already touching.
+        hand = closed_hand([.075, -.048, .072])
+        sample = observed(hand, [0., .02, .035])
+        q = np.array(OPEN)
+        frozen = q.copy()
+        for _ in range(7):
+            q = mapper.step(hand, sample, q, .06, measured=frozen)
+            bones, pads = mapper.model.forward(q, False)[:2]
+            self.assertLess((pads[-1]-bones[0, 0]) @ mapper.robot_axes[1], -mapper.radii[0])
+        # The contact must become possible after the finger clears the path.
+        for _ in range(18):
+            q = mapper.step(hand, sample, q, .06, measured=q)
+        gap = distances(mapper.model, mapper.model.forward(q, False))[1]
+        self.assertLess(abs(gap[0]), .001)
 
     def test_positive_gap_does_not_wind_up_when_the_servo_lags(self):
         def observation(points, gap=None):

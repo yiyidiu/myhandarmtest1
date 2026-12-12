@@ -256,12 +256,38 @@ def measured_pad_gap(patches, centres_px, centre_depths, radii, focal, depth, sc
     return cell_separation(cells[a], cells[b], np.r_[min(centre_depths)/focal, scale])
 
 
+def _fit_pad(pixels, depths, uv, z, radius, intrinsics, depth_step):
+    """Correct the centroid bias of a cropped cap using its visible depth cells."""
+    origin = deproject_pixels(uv[None], np.array([z]), intrinsics)[0]
+    points = deproject_pixels(pixels, depths, intrinsics)
+    centre = origin.copy()
+    # Gauss-Newton on signed radial error. Bound work in the camera loop.
+    for _ in range(3):
+        rel = centre-points
+        distance = np.linalg.norm(rel, axis=1)
+        valid = np.abs(distance-radius) < radius/2.
+        if valid.sum() < 3:
+            return z, uv
+        normal = rel[valid]/distance[valid, None]
+        step, _, rank, _ = np.linalg.lstsq(normal, radius-distance[valid], rcond=None)
+        if rank < 3:
+            return z, uv
+        centre += step
+    error = np.abs(np.linalg.norm(points-centre, axis=1)-radius)
+    shift_xy = np.linalg.norm(centre[:2]-origin[:2])
+    if np.median(error) > depth_step or max(shift_xy, abs(centre[2]-z)) > radius/2.:
+        return z, uv
+    focal = np.array([intrinsics["fx"], intrinsics["fy"]])
+    shift = (centre[:2]/centre[2]-origin[:2]/origin[2])*focal
+    return centre[2], uv+shift
+
+
 def pad_centre_depth(k, patch, xy, centre_pixels, projected, radii, surface, z, model,
-                     focal, aligned_depth, depth_scale, origin, palm_depth):
-    """Return the named pad centre depth and whether it has independent support."""
+                     focal, aligned_depth, depth_scale, origin, palm_depth, intrinsics):
+    """Return centre depth, independent support, and the corresponding image point."""
     i = (FIVE_TIPS if len(radii) == 5 else TIP)[k]
     front = surface[i] if np.isfinite(surface[i]) else z[i]
-    fallback = (front+radii[k], False)
+    fallback = (front+radii[k], False, centre_pixels[k])
     if patch is None:
         return fallback
     others = np.arange(len(radii)) != k
@@ -280,19 +306,21 @@ def pad_centre_depth(k, patch, xy, centre_pixels, projected, radii, surface, z, 
         if len(samples) >= 3:
             q20, mid, q80 = np.percentile(samples, [20, 50, 80])
             if q80-q20 < .016:
-                return mid, True
+                value, pixel = _fit_pad(distinct[valid], data[valid], centre_pixels[k],
+                                       mid, radii[k], intrinsics, depth_scale)
+                return value, True, pixel
     # A separately sampled 5x5 depth patch can support a narrow tip whose
     # own surface did not produce enough stereo returns.
     for j in (i, i-1):
         if (np.isfinite(surface[j]) and
                 np.all(np.linalg.norm(xy[j]-centre_pixels[others], axis=1) > projected[others]+2.)):
-            return surface[j]+(z[i]-z[j])+radii[k], True
+            return surface[j]+(z[i]-z[j])+radii[k], True, centre_pixels[k]
     if np.isfinite(surface[i]):
         for j in (i-1, i-2):
             reach = np.linalg.norm(np.diff(model[j:i+1], axis=0), axis=1).sum()
             if (np.isfinite(surface[j]) and np.linalg.norm(xy[j]-xy[i]) > 5.
                     and abs(surface[i]-surface[j]) <= reach):
-                return surface[i]+radii[k], True
+                return surface[i]+radii[k], True, centre_pixels[k]
     return fallback
 
 
@@ -366,16 +394,21 @@ def observe_rgbd_fingers(rgb, pixels, depths, model_camera, rotation, intrinsics
         mask &= np.uint8((depth_roi == 0) | near)
     patches, centre_pixels = [], []
     for k, i in enumerate(tips):
-        patch = pad_pixels(mask, pixel[i]-lo, projected[k])
+        # Use the same two-pixel allowance as a 5 x 5 depth sample.
+        # Only observed skin pixels contribute, including at a clipped rim.
+        patch = pad_pixels(mask, pixel[i]-lo, projected[k]+2.)
         if patch is not None:
             patch = patch + lo + np.asarray(image_origin)
         patches.append(patch)
         centre_pixels.append(xy[i] if patch is None else patch.mean(axis=0))
     centre_pixels = np.asarray(centre_pixels)
-    depth_observations = [pad_centre_depth(k, patch, xy, centre_pixels, projected, radii, surface, z, model,
-                                         focal, aligned_depth, depth_scale, np.asarray(image_origin), model_depth[0])
-                          for k, patch in enumerate(patches)]
-    centre_depths, supported = zip(*depth_observations)
+    depth_observations = [
+        pad_centre_depth(k, patch, xy, centre_pixels, projected, radii, surface, z, model,
+                         focal, aligned_depth, depth_scale, np.asarray(image_origin), model_depth[0], intrinsics)
+        for k, patch in enumerate(patches)
+    ]
+    centre_depths, supported, fitted = zip(*depth_observations)
+    centre_pixels = np.asarray(fitted)
     centres = deproject_pixels(centre_pixels, np.asarray(centre_depths), intrinsics)
     gaps, bounds = [], []
     slit = [False]*(len(tips)-1)
@@ -394,7 +427,10 @@ def observe_rgbd_fingers(rgb, pixels, depths, model_camera, rotation, intrinsics
             known = (projected_dist > abs(projected[k]-projected[-1])+1 and
                      np.isfinite(surface[i-1]) and np.isfinite(surface[3]) and
                      np.linalg.norm(xy[i-1]-xy[3]) > 5.)
-            if known and reconstructed_gaps is not None:
+            # A missing rear cap with separate anatomical depths cannot
+            # turn a single foreground return into a measured zero.
+            separated = abs(model_depth[i]-model_depth[4]) > radii[k]+radii[-1]
+            if known and reconstructed_gaps is not None and not separated:
                 # Endpoint depths can differ from their measured distal knuckles
                 # by at most their bone lengths (with the cap extent at either end).
                 reaches = np.linalg.norm(model[[i, 4]]-model[[i-1, 3]], axis=1)
@@ -422,12 +458,17 @@ def observe_rgbd_fingers(rgb, pixels, depths, model_camera, rotation, intrinsics
         else:
             visible_gap = min_projected
         gap = float(max(sphere_gap, visible_gap))
-        if (visible_gap > 0. and reconstructed_gaps is not None and gap > reconstructed_gaps[k]
+        # A sub-cell fit residual is consistent with a mesh intersection
+        # only where the two visible patches already touch.
+        if (aligned_depth is not None and visible_gap == 0. and gap <= .5*depth_scale
+                and reconstructed_gaps is not None and reconstructed_gaps[k] == 0.):
+            gap = 0.
+        if (visible_gap > 0. and reconstructed_gaps is not None
                 and projected_dist <= 2.*(projected[k]+projected[-1])):
             slit[k] = separation_observed(
                 patches[k], patches[-1], lo+np.asarray(image_origin), mask, depth_roi,
                 max(centre_depths[k]+radii[k], centre_depths[-1]+radii[-1]))
-            if not slit[k]:
+            if not slit[k] and gap > reconstructed_gaps[k]:
                 gaps.append(None)
                 axial = abs(centre_depths[k]-centre_depths[-1])-radii[k]-radii[-1]
                 bounds.append([float(max(axial, reconstructed_gaps[k])), gap])

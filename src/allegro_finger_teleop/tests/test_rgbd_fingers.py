@@ -75,6 +75,16 @@ class PadMeasurementTests(unittest.TestCase):
                     self.assertAlmostEqual(gap, amount, delta=.001)
                     self.assertEqual(gap == 0., amount == 0.)
 
+    def test_foreshortened_pads_with_inward_pixel_bias(self):
+        # Both near tips drift two pixels toward each other. At an axial
+        # offset the projected discs overlap even with a real air gap.
+        for gap in (.002, .001, 0., .001, .005):
+            data = self.measure(gap, .010, 2.)
+            self.assertEqual(data['gaps_m'][0] == 0., gap == 0.)
+            self.assertAlmostEqual(data['gaps_m'][0], gap, delta=.001)
+        hidden = self.measure(.012, RADII[0]+RADII[3]+.012, 2.)
+        self.assertIsNone(hidden['bounds_m'][0][1])
+
     def test_completely_hidden_rear_pad_cannot_confirm_contact(self):
         actual_opening = .012
         data = self.measure(actual_opening, RADII[0]+RADII[3]+actual_opening)

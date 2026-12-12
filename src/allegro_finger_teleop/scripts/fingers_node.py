@@ -19,6 +19,7 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from after_fr3_ready import pin_gazebo_physics
 from arm_reference import SelfClearance
+from continuous_hand import segment_duration
 from finger_stream import FingerStream
 from object_impedance import ObjectPinch
 from surface_model import SurfaceModel
@@ -68,11 +69,11 @@ def main():
         model = AllegroModel(description, names)
     else:
         model = SurfaceModel.allegro(description, names, library=housing_guard.lib)
-        # Plan with the same velocity budget used for trajectory replacement.
-        # Reserve one joint feedback period for deflection near a hard stop.
-        rated_speed = model.speed.copy()
-        model.speed *= .50
-        reserve = model.speed/rospy.get_param(NS + "/joint_state_controller/publish_rate")
+        # Limit the IK step to the rated travel. Retime the actual
+        # position trajectory at publication using the measured motion.
+        feedback_period = 1./rospy.get_param(NS + "/joint_state_controller/publish_rate")
+        # Leave one feedback interval at the maximum interpolated rate.
+        reserve = .75*model.speed*feedback_period
         model.lower += reserve
         model.upper -= reserve
     follow_wrist = rospy.get_param("~follow_wrist", True)
@@ -111,7 +112,9 @@ def main():
     frames = shared_frames()
     camera_ready_file = rospy.get_param("~camera_ready_file", "")
     ready_path = Path(camera_ready_file) if mode == "live" and camera_ready_file else None
-    pin_after_first_feedback = ready_path is not None
+    # Replay the free hand with the same physics CPU allocation as live.
+    # Otherwise GUI rendering can slow physics without slowing the camera.
+    pin_after_first_feedback = ready_path is not None or (mode == "replay" and not impedance)
     while not rospy.is_shutdown():
         homing_error = rospy.get_param(NS + "/homing_error", "")
         if homing_error:
@@ -119,7 +122,6 @@ def main():
         observation = state[0]
         if observation is not None and -.02 <= rospy.Time.now().to_sec() - observation[0] <= .4:
             if pin_after_first_feedback:
-                # Physics and the early camera now run concurrently even during homing.
                 pin_gazebo_physics()
                 pin_after_first_feedback = False
             if commands.get_num_connections() and rospy.get_param(NS + "/ready", False):
@@ -175,18 +177,11 @@ def main():
                     token, last, origin, end, period = segment
                     elapsed = issued-last
                     if token == stream.token and 0. <= elapsed <= period+result.dt:
-                        # The trajectory holds its endpoint while actual
-                        # joints may still be catching up or rebounding.
                         start = origin+(end-origin)*min(elapsed/period, 1.)
-                        velocity = (end-origin)/period
-                # Reserve space for the larger opposing rate. The joint can
-                # rebound even when the preceding reference is stationary.
-                direction = np.sign(result.hand-start)
-                opposing = np.maximum(-direction*velocity, -direction*measured_rate)
-                rate = model.speed-.5*np.clip(opposing, 0., model.speed)
-                reference_time = np.max(np.abs(result.hand-start)/rate)
-                feedback_time = np.max(np.abs(result.hand-feedback)/rated_speed)
-                duration = max(duration, reference_time, feedback_time)
+                        if elapsed+feedback_period < period:
+                            velocity = (end-origin)/period
+                duration = segment_duration(start, velocity, result.hand, feedback,
+                                            measured_rate, model.speed, result.dt)
                 segment = stream.token, issued, start, result.hand, duration
             publish_joints(commands, names, result.hand, duration)
             if object_pinch is not None:

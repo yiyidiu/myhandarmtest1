@@ -139,19 +139,20 @@ class FingerClearance:
         radii = np.repeat(np.r_[radius, max(radius.mean(), model.pad_radii[-1])], 3)
         i, j = self.i, self.j
         self.margin = radii[i]+radii[j]
+        self.long_pairs = j//3 < count-1
         # Do not double-count a working pad as a solid capsule end. Its
         # actual surface is measured separately. Other fingers keep their
         # full envelope, including while the thumb is inside the fist.
         end = np.maximum(0., 1.-model.pad_radii/np.linalg.norm(model.pad_offsets, axis=1))
         thumb = j == 3*count-1
-        opposed = (i % 3 == 2) & thumb
+        self.opposed = (i % 3 == 2) & thumb
         self.thumb_end = np.where(thumb, end[-1], 1.)
         if model.surfaces is None:
             self.free_end = self.thumb_end
             self.wrap_end = np.where((i % 3 == 2) & (j//3 == count-1), end[i//3], 1.)
         else:
-            self.free_end = np.where(opposed, end[-1], 1.)
-            self.wrap_end = np.where(opposed, end[i//3], 1.)
+            self.free_end = np.where(self.opposed, end[-1], 1.)
+            self.wrap_end = np.where(self.opposed, end[i//3], 1.)
 
         self.boxes = model.palm_boxes
         if self.boxes is not None:
@@ -175,14 +176,10 @@ class FingerClearance:
         loss = gap[nearest]-self.radii
         return np.minimum(0., loss), _projection(normal[nearest], jac)*(loss < 0.)[:, None]
 
-    def evaluate(self, fk, wrap=False, outside=False):
-        bones, pads, _, _, jb, jp, _, _ = fk
-        x = np.concatenate([bones, pads[:, None]], axis=1)
-        jac = np.concatenate([jb, jp[:, None]], axis=1)
+    def _contacts(self, fk, wrap=False, outside=False, planes=None):
+        x = np.concatenate([fk[0], fk[1][:, None]], axis=1)
         start = x[:, :-1].reshape(-1, 3)
         edge = x[:, 1:].reshape(-1, 3)-start
-        js = jac[:, :-1].reshape(len(start), 3, -1)
-        je = jac[:, 1:].reshape(js.shape)-js
         i, j = self.i, self.j
         trim_i = self.wrap_end if wrap else 1.
         trim_j = self.thumb_end if outside else self.free_end
@@ -194,6 +191,32 @@ class FingerClearance:
         t = np.clip((uv*s+dv)/vv, 0., trim_j)
         s = np.clip((uv*t-du)/uu, 0., trim_i)
         length, normal = _normalize(r+s[:, None]*u-t[:, None]*v)
+        if planes is not None:
+            # Use the facing ends of each segment on the measured separating
+            # axis. Endpoints could otherwise be clear after crossing a neighbour.
+            mask, axis = planes
+            normal[mask] = axis
+            s[mask] = _dot(axis, u[mask]) < 0.
+            t[mask] = _dot(axis, v[mask]) > 0.
+            length[mask] = _dot(axis, (r+s[:, None]*u-t[:, None]*v)[mask])
+        return length, normal, s, t
+
+    def separating_planes(self, fk, releasing):
+        # Retain the local ordering within one mean segment radius. Distant
+        # digits remain free to rotate and move sideways. While moving
+        # the thumb away from a finger keep its full pad on the same side
+        # until it is clear of that digit.
+        length, normal, _, _ = self._contacts(fk)
+        keep = self.long_pairs | (self.opposed & releasing[self.i//3])
+        close = keep & (length < 1.5*self.margin)
+        return close, normal[close]
+
+    def evaluate(self, fk, wrap=False, outside=False, planes=None):
+        i, j = self.i, self.j
+        length, normal, s, t = self._contacts(fk, wrap, outside, planes)
+        jac = np.concatenate([fk[4], fk[5][:, None]], axis=1)
+        js = jac[:, :-1].reshape(-1, 3, jac.shape[-1])
+        je = jac[:, 1:].reshape(js.shape)-js
         diff = length-self.margin
         change = js[i]+s[:, None, None]*je[i]-js[j]-t[:, None, None]*je[j]
         return np.minimum(0., diff), _projection(normal, change)*(diff < 0.)[:, None]
@@ -201,7 +224,7 @@ class FingerClearance:
 
 class _Fold(NamedTuple):
     """Shared curl and thumb location observed in two palm-aligned poses."""
-    bend: np.ndarray
+    bend: Optional[np.ndarray]
     thumb: np.ndarray
     inside: Optional[bool]  # None when the observations disagree on which side.
     supported: bool
@@ -221,6 +244,23 @@ def _tracking_increment(error, limit, dt):
     return dt/(dt+.1)*np.exp(-.5*(error/limit)**2)*error
 
 
+def segment_duration(start, rate, goal, measured, measured_rate, rated, dt):
+    """Time a replacement waypoint from both reference and joint feedback.
+
+    At rest leave half the rate for servo transients. Use momentum only
+    when the reference and the joint agree on the direction of travel.
+    All axes finish together. Lag cannot request more than the rated rate.
+    """
+    direction = np.sign(goal-start)
+    carried = np.minimum(direction*rate, direction*measured_rate)
+    cruise = .5*rated
+    limit = cruise+.5*np.clip(carried, -cruise, cruise)
+    # During a reversal the end of the last ramp can be ahead of feedback.
+    # Allow catch-up only while both references are moving towards the goal.
+    feedback_limit = np.where(carried > 0., rated, limit)
+    return max(dt, np.max(np.abs(goal-start)/limit), np.max(np.abs(goal-measured)/feedback_limit))
+
+
 class ContinuousHand:
     def __init__(self, model, open_q, reference, observation, housing_guard=None, *, contact_travel=0.):
         if not isinstance(model, SurfaceModel):
@@ -235,6 +275,7 @@ class ContinuousHand:
         self.hist = deque(maxlen=5)
         self.last_time = self.feedback = None
         self.seating = None
+        self.patch = None  # anatomical digit and matching image landmark while overlapped
         self.held = None  # "inside" or "outside" until the enclosing surface is clear.
         self.grasp = None
         self.uses_rgbd = "rgbd_fingers" in observation
@@ -242,7 +283,9 @@ class ContinuousHand:
         self.status = "continuous_rgbd" if self.uses_rgbd else (
             "continuous_surface" if self.uses_mesh else "continuous_landmarks")
         if self.uses_rgbd:
-            reference, opening, _, known, _ = self._rgbd(observation)
+            rgb_reference, opening, _, known, _ = self._rgbd(observation)
+            if not self.uses_mesh:
+                reference = rgb_reference
             if not known.all():
                 raise ValueError("张手标定时需要看清所有参与映射的手指")
         else:
@@ -256,7 +299,8 @@ class ContinuousHand:
         fk = model.forward(self.open_q)
         bones, pads = fk[:2]
         self.rest = np.diff(np.concatenate([bones, pads[:, None]], axis=1), axis=1)
-        self.human_bones = unit(np.diff(ref[model.human], axis=1))
+        self.neutral = ref[model.human]
+        self.human_bones = unit(np.diff(self.neutral, axis=1))
         self.align = direction_alignment(self.human_bones, unit(self.rest))
         self.lengths = np.linalg.norm(self.rest, axis=2)
         self.band = np.linalg.norm(ref[model.tips]-ref[model.tips-1], axis=1)/2.
@@ -268,6 +312,7 @@ class ContinuousHand:
         roots = (reference @ self.basis)[model.human[:-1, 0]]
         base = bones[:-1, 0] @ self.robot_axes.T
         self.fold_root = base.mean(axis=0)
+        self.thumb_base = bones[-1, 0].copy()
         scale = self.lengths[:-1, 0].mean()/np.linalg.norm(
             reference[model.human[:-1, 1]]-reference[model.human[:-1, 0]], axis=1).mean()
         self.fold_scale = np.array([scale, np.ptp(base[:, 1])/max(np.ptp(roots[:, 1]), 1.e-6), scale])
@@ -335,75 +380,207 @@ class ContinuousHand:
         return points, gaps, bounds, known[self.model.ids], slit[self.model.ids]
 
     def _fold(self, pairs, depth, known, distal):
-        model = self.model
+        """Infer the order of enclosure before the thumb can disappear."""
         if len(known) < 2:
             return None
-        # Both tracks must show a return past each PIP and a group return past the MCP row.
-        long = pairs[:, :-1]
-        returning = long[:, :, 3, 2]-long[:, :, 1, 2]
-        reach = long[:, :, 3, 2]-long[:, :, 0, 2]
-        if (np.any(returning >= 0.) or np.any(np.median(reach, axis=1) >= 0.)
-                or np.any(long[:, :, 1, 0] <= long[:, :, 0, 0])):
-            return None
-        if not known.all() and (depth.shape != (21,) or
-                not np.all(np.isfinite(depth[model.human[:-1, 2:]]).any(axis=1))):
-            return None
-        seg = np.diff(long, axis=2)
-        angles = np.unwrap(np.arctan2(seg[..., 0], seg[..., 2]), axis=2)
-        bends = np.median(angles, axis=1)
-        thumb = pairs[:, -1]
-        centre = _centre(thumb)
-        apex = np.median(long[:, :, 1:3, 0].max(axis=2), axis=1)
-        base = long[0, :, 0]
+        long, thumb = pairs[:, :-1], pairs[:, -1]
+        base, pip, end = long[0, :, 0], long[:, :, 1], long[:, :, 3]
+        reach = end[..., 2]-base[:, 2]
+        curled = (np.all(end[..., 2] < pip[..., 2]) and np.all(np.median(reach, axis=1) < 0.)
+                  and np.all(pip[..., 0] > base[:, 0]))
+
+        # Observe a thumb crossing the palm while the long fingers are clear.
+        # The proximal phalanges bound the space that the fist can enclose.
+        row, centre = base.mean(0), _centre(thumb)
         across = np.all((centre[:, 1] >= base[:, 1].min()) & (centre[:, 1] <= base[:, 1].max()))
-        inside = across and np.all(centre[:, 0] < apex)
-        if across and np.any(centre[:, 0] < apex) and not inside:
+        length = np.linalg.norm(pip[0]-base, axis=1).mean()
+        pocket = (across and np.all(centre[:, 2] <= row[2]+self.band[-1])
+                  and np.all(centre[:, 0] < row[0]+length+self.band[-1]))
+        span = self.band[:-1]+self.band[-1]
+        tucked = pocket and np.all(distal > span)
+        prior = self.grasp
+        enclosing = prior is not None and prior.inside and (pocket or np.any(reach < span))
+        if not (curled or tucked or enclosing):
+            return None
+        if not known.all() and not enclosing and (depth.shape != (21,) or
+                not np.all(np.isfinite(depth[self.model.human[:-1, 2:]]).any(axis=1))):
+            return None
+
+        apex = np.median(long[:, :, 1:3, 0].max(axis=2), axis=1)
+        behind = centre[:, 0] < apex
+        visible_inside = across and np.all(behind)
+        inside = tucked or enclosing or visible_inside
+        if not inside and across and np.any(behind):
             inside = None
-        supported = known.any() or (np.linalg.norm(centre[0]-centre[1]) < 2.*self.band[-1]
-                                    and np.isfinite(depth[4]))
-        centres = self.fold_root+(thumb[:, 3]-base.mean(0))*self.fold_scale
-        if self.grasp is None or self.grasp.inside != inside:
-            bend, target = bends.min(axis=0), centres.mean(axis=0)
+        supported = (tucked or enclosing or known.any() or
+                     (np.linalg.norm(centre[0]-centre[1]) < 2.*self.band[-1] and np.isfinite(depth[4])))
+        same = prior is not None and prior.inside == inside
+        # Preserve the ordering through occlusion, updating the thumb position
+        # as soon as both poses show it behind the knuckles again.
+        centres = self.fold_root+(thumb[:, 3]-row)*self.fold_scale
+        if tucked:
+            target = self.fold_root+(centre.mean(0)-row)*self.fold_scale
+        elif enclosing and not visible_inside:
+            target = prior.thumb.copy()
+        elif same:
+            target = np.clip(prior.thumb, centres.min(axis=0), centres.max(axis=0))
         else:
-            # Use both median curl estimates during a fully observed entry.
-            # Once the thumb is in place or identities become ambiguous,
-            # keep the last curl within the range of observed phalanges.
-            evidence = bends if known.all() and self.held is None else angles.reshape(-1, 3)
-            bend = np.clip(self.grasp.bend, evidence.min(axis=0), evidence.max(axis=0))
-            target = np.clip(self.grasp.thumb, centres.min(axis=0), centres.max(axis=0))
+            target = centres.mean(axis=0)
         if inside:
             target[2] = min(target[2], self.fold_root[2]-self.radii.mean())
             target[0] = min(target[0], self.fold_root[0]+self.lengths[:-1, 0].mean()-self.radii.mean())
-        # The desired outside of a closed grasp is the nearest compatible
-        # dorsal surface. Only ask for tangency within the thumb uncertainty.
-        if inside is not None and not inside:
+        elif inside is not None:
             distal = np.maximum(distal-.5*np.linalg.norm(centre[0]-centre[1]), 0.)
+
+        # Thumb entry alone must never command a fist.
+        bend = None
+        if curled:
+            seg = np.diff(long, axis=2)
+            angles = np.unwrap(np.arctan2(seg[..., 0], seg[..., 2]), axis=2)
+            bends = np.median(angles, axis=1)
+            if same and prior.bend is not None:
+                evidence = bends if known.all() and self.held is None else angles.reshape(-1, 3)
+                bend = np.clip(prior.bend, evidence.min(axis=0), evidence.max(axis=0))
+            else:
+                bend = bends.min(axis=0)
         return _Fold(bend, target, inside, supported, distal)
+
+    def _overlap(self, human, colour, observation, primary_depth, depth, thumb_resolved):
+        """Identify one anatomical tip at a merged thumb silhouette, if possible.
+
+        The two projections label tips independently. A pixel is evidence of
+        location, even if the two estimates disagree on the name of the tip.
+        Include the little finger in the competition on a four-digit robot.
+        """
+        prior, self.patch = self.patch, None
+        ids = self.model.ids
+        empty = np.zeros(len(ids), dtype=bool)
+        xy = np.asarray(observation.get("primary_image_landmarks_px"), dtype=float)
+        uv = np.asarray(observation.get("image_landmarks_px"), dtype=float)
+        if (xy.shape != (21, 2) or uv.shape != xy.shape or depth.shape != (21,)
+                or primary_depth.shape != depth.shape or not np.isfinite([xy, uv]).all()):
+            return empty, empty
+
+        tips = np.arange(8, 21, 4)
+        half = .5*np.linalg.norm(human[tips]-human[tips-1], axis=1)
+        thumb = .5*np.linalg.norm(human[4]-human[3])
+        span = half+thumb
+        distance = np.linalg.norm(human[tips]-human[4], axis=1)
+        within = np.flatnonzero(distance < span)
+        unique = len(within) == 1
+        if not unique and prior is None:
+            return empty, empty
+        k = within[0] if unique else distance.argmin()
+        f = tips[k]
+        j = tips[np.linalg.norm(uv[tips]-uv[4], axis=1).argmin()]
+
+        # Recover the weak-perspective scale from the paired points. Apparent
+        # palm width alone would go to zero as the wrist turns sideways.
+        design = human-human.mean(axis=0)
+        projection = np.linalg.lstsq(design, xy-xy.mean(axis=0), rcond=None)[0]
+        scale = np.linalg.norm(projection)/np.sqrt(2.)
+        extent = np.linalg.norm([xy[f]-xy[4], uv[j]-uv[4], xy[4]-uv[4], xy[f]-uv[j]], axis=1)
+        if scale <= 0.:
+            return empty, empty
+        if extent.max() >= scale*span[k]:
+            other = np.flatnonzero(np.linalg.norm(colour[tips]-colour[4], axis=1) < span)
+            # Depth lifted along an erroneous ray can collapse the last
+            # thumb bone. Its distant projection cannot veto two overlapping,
+            # depth-supported pads. It cannot confirm contact either.
+            primary_span = np.hypot(extent[0]/scale, primary_depth[4]-primary_depth[f])
+            supported = (not thumb_resolved and extent[2] >= scale*span[k]
+                         and primary_span < thumb and distance[k] < thumb)
+            same = np.array_equal(other, [k]) or supported
+            return (ids == k if unique and same else empty), empty
+
+        # If both tips lack depth, the adjacent joints must agree in both
+        # projections. An absent depth sample is never a zero distance.
+        end = np.array([primary_depth[4]-primary_depth[f], depth[4]-depth[j]])
+        usable = np.isfinite(end)
+        if usable.any():
+            together = np.min(np.abs(end[usable])) < thumb
+        else:
+            joint = np.array([primary_depth[3]-primary_depth[f-1], depth[3]-depth[j-1]])
+            together = np.isfinite(joint).all() and np.max(np.abs(joint)) < half[k]
+        if together and prior is not None and prior[1] == j and extent[1] < scale*thumb:
+            # A label change on an uninterrupted image patch is not a new pinch.
+            self.patch = prior
+            return ids == prior[0], ids == prior[0]
+        if not unique:
+            return empty, empty
+        if together and extent.max() < scale*thumb:
+            self.patch = k, j
+            return ids == k, ids == k
+        return ids == k, empty
+
+    def _aperture(self, human, observation, primary, depth, distal, sample, thumb_resolved):
+        photo, measured, bounds, labelled, slit = sample
+        lo, upper = bounds.T
+        hi = np.where(np.isnan(upper), np.inf, upper)
+        tips = self.model.tips
+        a = human[tips[:-1]]-human[tips[-1]]
+        b = photo[tips[:-1]]-photo[tips[-1]]
+        near, shared = self._overlap(human, photo, observation, primary, depth, thumb_resolved)
+
+        # One physical patch can change label in a side view. Do not also
+        # assign its zero to a second digit in the same image.
+        reassigned = self.patch is not None and self.patch[1] != 8+4*self.patch[0]
+        if reassigned and np.any(shared & ~labelled & (lo == 0.)):
+            contested = (tips[:-1] == self.patch[1]) & (measured == 0.)
+            hi[contested], measured[contested] = np.inf, np.nan
+
+        # Positive depths on an overlapping silhouette can be different
+        # returns from one pad. Only reinterpret that estimate if the image
+        # was checked for a slit and both reconstructed tips are very close.
+        close = np.maximum(np.linalg.norm(a, axis=1), np.linalg.norm(b, axis=1))
+        merged = (("visible_slit" in observation["rgbd_fingers"])
+                  & (close < np.maximum(self.band[:-1], self.band[-1])) & (distal < .5*self.band[:-1]))
+        # A range on a different image chain cannot constrain this pair.
+        alias = shared & reassigned & np.isnan(measured)
+        recovered = near & ~slit & (~np.isfinite(hi) | alias)
+        contact = (near & merged & ~slit) | (recovered & shared & (alias | (lo == 0.)))
+        labelled = labelled | recovered
+        estimated = np.where(contact, 0., np.maximum(lo, distal))
+        lo = np.where(contact, 0., lo)
+        hi = np.where(recovered | contact, estimated, hi)
+        measured = np.where(recovered | contact, estimated, measured)
+        if not np.any(shared & (measured == 0.)):
+            self.patch = None
+
+        # Incompatible depth projections give a range, except where a
+        # visible air gap directly establishes a positive lower bound.
+        span = np.linalg.norm(human[tips[:-1]]-human[tips[:-1]-1], axis=1)
+        conflict = ((_dot(a, b) < 0.) & (np.linalg.norm(a-b, axis=1) > span)
+                    & labelled & ~slit & (lo > distal) & np.isfinite(hi))
+        return np.where(conflict, np.nan, measured), np.where(conflict, distal, lo), hi, labelled
 
     def _inputs(self, points, observation, stamp):
         model = self.model
         fold = None
         if self.uses_rgbd:
+            while self.hist and stamp-self.hist[0][0] > .20:
+                self.hist.popleft()
             human = np.asarray(points, dtype=float)
-            points, aperture, bounds, known, slit = self._rgbd(observation)
-            lo, hi = bounds.T
-            hi = np.where(np.isnan(hi), np.inf, hi)
-            distal = self._pairs(observation.get("distal_surface_gaps_m")) if self.uses_mesh else None
+            sample = self._rgbd(observation)
+            points, aperture, bounds, known, slit = sample
             if self.uses_mesh:
+                distal = self._pairs(observation.get("distal_surface_gaps_m"))
                 if np.shape(human) != (21, 3) or not np.isfinite(human).all():
                     raise ValueError("指端网格与手部关节不匹配")
-                # Depth at two inconsistent projections may be from different fingers.
-                # If the estimated tip-to-thumb vectors face opposite ways, the
-                # apparent separation is not a lower bound unless the slit is visible.
-                tips = model.tips
-                a = human[tips[:-1]] - human[tips[-1]]
-                b = points[tips[:-1]] - points[tips[-1]]
-                span = np.linalg.norm(human[tips[:-1]]-human[tips[:-1]-1], axis=1)
-                conflict = ((_dot(a, b) < 0.) & (np.linalg.norm(a-b, axis=1) > span)
-                            & known & ~slit & (lo > distal) & np.isfinite(hi))
-                lo = np.where(conflict, distal, lo)
-                aperture = np.where(conflict, np.nan, aperture)
+                if not self.hist:
+                    self.patch = None
+                primary = np.asarray(observation.get("primary_surface_depths_m"), dtype=float)
+                depth = np.asarray(observation.get("surface_depths_m"), dtype=float)
+                # Colour rays and the hand model use the same relative
+                # depths. Reject the direction of a thumb segment that
+                # shrank below half its calibrated length in 3D.
+                thumb_resolved = np.linalg.norm(points[4]-points[3]) >= self.band[-1]
+                aperture, lo, hi, known = self._aperture(
+                    human, observation, primary, depth, distal, sample, thumb_resolved)
                 human = self.palm.register(human)[0] @ self.basis
+            else:
+                lo, hi = bounds.T
+                hi = np.where(np.isnan(hi), np.inf, hi)
             gap = np.where(np.isfinite(aperture), aperture, np.clip(self.last, lo, hi))
             if not self.uses_mesh:
                 distal = gap
@@ -415,23 +592,29 @@ class ContinuousHand:
         palm = self.palm.register(points)[0] @ self.basis
         facing = np.ones_like(gap)
         if self.uses_rgbd and self.uses_mesh:
-            facing = .5*(_facing(human[model.human])+_facing(palm[model.human]))
-        x = (palm @ self.robot_axes)[model.human]
+            facing = _facing(human[model.human])
+            if thumb_resolved:
+                facing = .5*(facing+_facing(palm[model.human]))
+        posture = human if self.uses_rgbd and self.uses_mesh else palm
+        x = (posture @ self.robot_axes)[model.human]
         missing = ~known | ~np.isfinite(hi)
         if self.uses_rgbd:
             self.last = gap.copy()
-            while self.hist and stamp-self.hist[0][0] > .20:
-                self.hist.popleft()
             poses = (human[model.human], palm[model.human]) if self.uses_mesh else None
             self.hist.append((stamp, x, gap, facing, distal, poses))
-            # Filter in palm coordinates. Rapid changes suppress old samples
-            # independently for each digit, with a scale set by its distal bone.
+            # Measure history against the current pose per digit. Using a
+            # lagged centre here rejects the leading frame of a fast bend.
             samples = np.array([v[1] for v in self.hist])
-            distance = np.linalg.norm(samples-np.median(samples[-3:], axis=0), axis=3).max(axis=2)
+            distance = np.linalg.norm(samples-samples[-1], axis=3).max(axis=2)
             logw = -.5*(distance/self.band)**2
             weights = np.exp(logw-logw.max(axis=0))
             weights /= weights.sum(axis=0)
             x = (weights[:, :, None, None]*samples).sum(axis=0)
+            # Near C, wrist registration noise also shifts the apparent tips.
+            # Scale the measured change by its support in calibrated pad units.
+            delta = x-self.neutral
+            evidence = np.sum(delta**2, axis=2).max(axis=1)/self.band**2
+            x = self.neutral-np.expm1(-.5*evidence)[:, None, None]*delta
             recent = list(self.hist)[-3:]
             gap = np.median([v[2] for v in recent], axis=0)
             gap = np.clip(gap, np.minimum(distal, lo), np.maximum(distal, hi))
@@ -441,15 +624,17 @@ class ContinuousHand:
             facing = np.median([v[3] for v in recent], axis=0)
             distal = np.median([v[4] for v in recent], axis=0)
             if self.uses_mesh:
-                depth = np.asarray(observation.get("surface_depths_m"), dtype=float)
                 tracks = np.median([v[5] for v in recent], axis=0)
                 if len(recent) == 1:
                     self.grasp = None
-                # Do not wait for the median to catch up during release.
+                # A first group return must cancel the old pinch immediately.
+                # Use the same current-frame evidence to start releasing.
                 current = np.asarray(poses)[:, :-1]
                 extended = np.median(current[:, :, 3, 2]-current[:, :, 0, 2], axis=1) >= 0.
                 if not (self.held == "outside" and extended.any()):
-                    fold = self._fold(tracks, depth, known, distal)
+                    entry = self.grasp is None
+                    fold = self._fold(np.asarray(poses) if entry else tracks, depth, known,
+                                      self.hist[-1][4] if entry else distal)
                 self.grasp = fold
         # Select a single receiving surface. Averaging distances to two
         # distinct solids could require penetration to produce a zero gap.
@@ -457,22 +642,29 @@ class ContinuousHand:
         if self.uses_rgbd:
             side &= ~slit
         gap = np.where(missing, lo, np.where(side, distal, gap))
-        scale = self.gap_scale
-        if self.uses_rgbd:
-            # Unit local slope where possible, then smoothly recover the C span.
-            t = np.minimum(1., gap/self.start)
-            # Both curves are strictly increasing as a function of gap,
-            # including a robot whose calibrated opening is smaller.
-            scale = np.where(scale >= 1., 1.+(scale-1.)*t**2,
-                             1./(1.+(1./scale-1.)*t))
         directions = unit(np.diff(x, axis=1))
         goal = (self.align @ directions[..., None])[..., 0]*self.lengths[..., None]
         thumb = _centre(x[-1])
+        if self.uses_rgbd:
+            # Human and robot thumbs have different basal offsets. As the
+            # thumb opposes the palm, refer its pad to the MCP row instead.
+            centre = self.fold_root+((thumb-x[:-1, 0].mean(0)) @ self.robot_axes.T)*self.fold_scale
+            travel = np.linalg.norm(x[-1, 3]-self.neutral[-1, 3])
+            amount = min(1., (travel/(2.*self.band[-1]))**2)
+            goal[-1] += amount*(centre @ self.robot_axes-self.thumb_base-goal[-1].sum(0))/3.
         _, approach = _normalize(thumb-x[:-1, 2])
-        target = gap*scale
-        # When the only evidence is separation from every possible finger,
-        # release toward C. Do not articulate an unlabelled digit beyond it.
+        # A metric aperture does not scale with the robot's open span.
+        # At large separations the calibrated skeleton determines posture.
+        target = gap.copy() if self.uses_rgbd else gap*self.gap_scale
+        # A shared separation bound can request release as far as C.
         target[~known] = np.minimum(target[~known], self.open_gap[~known])
+        # A chain with observed joints can still articulate without a
+        # usable aperture. Keep the independent missing-distance mask.
+        if self.uses_rgbd and self.uses_mesh:
+            if depth.shape == primary.shape == (21,):
+                links = model.human[:-1, 1:]
+                supported = np.isfinite(depth[links]).any(1) & np.isfinite(primary[links]).any(1)
+                known = known | supported
         unseen = ~np.r_[known, known.any()]
         goal[unseen] = self.rest[unseen]
         return goal, target, 1.-side, missing, known, directions, approach, fold
@@ -528,6 +720,8 @@ class ContinuousHand:
                 return _Closure(movable, centre @ axes, True)
             self.held = "inside"
 
+        if fold.bend is None:
+            return _Closure(movable, centre @ axes, True)
         folded = np.stack((np.sin(fold.bend), np.zeros_like(fold.bend), np.cos(fold.bend)), axis=1)
         goal[:-1] = (folded @ axes)*self.lengths[:-1, :, None]
         if not fold.supported:
@@ -551,6 +745,13 @@ class ContinuousHand:
             from_low = lateral[-1] < self.fold_root[1]
             span_to_thumb = lateral[:-1]-centre[1]
             across = (span_to_thumb if from_low else -span_to_thumb) <= self.radii
+            # Outside the whole row an extended thumb has no supporting
+            # knuckle. If contact is observed, wait for the nearest finger
+            # instead of treating the empty approach as clear.
+            if not across.any():
+                if fold.gaps.min() > 0.:
+                    return _Closure(movable, centre @ axes)
+                across[np.argmin(np.abs(span_to_thumb))] = True
             ready = np.all(reach[:, across] <= 0.)
             if ready and self.held is None:
                 intended = goal[:-1].sum(axis=1)
@@ -566,15 +767,16 @@ class ContinuousHand:
                     centre[1] = max(centre[1], lateral[:-1].max()+span)
         return _Closure(movable, centre @ axes, fold.inside, fold.gaps if ready else None)
 
-    def _outer_contact(self, centre, joints, gap, proximity, actual, dt):
+    def _outer_contact(self, joints, gap, proximity, actual, dt):
         """The thumb follows one outer surface without pulling all fingers sideways."""
         axes = self.robot_axes
-        lateral = np.abs((joints[:-1, 0]-centre) @ axes[1])
-        k = np.argmin(gap) if self.held == "outside" and np.any(gap < self.radii) else np.argmin(lateral)
+        # The enclosing thumb first meets the nearest knuckle. Reaching
+        # through it for a laterally closer one stores servo error until
+        # the thumb housing slips free. Keep this surface until release.
+        k = self.seating[0] if self.seating is not None else np.argmin(gap if actual is None else actual)
         self.held = "outside"
-        width, half = self.model.half_extents[k, :2]
-        guide = joints[k, 2]+axes[0]*(width+self.model.pad_radii[-1]+proximity)
-        centre = guide+axes[1]*np.clip((centre-guide) @ axes[1], -half, half)
+        width = self.model.half_extents[k, 0]
+        centre = joints[k, 2]+axes[0]*(width+self.model.pad_radii[-1]+proximity)
         pressure = 0.
         if actual is not None and proximity == 0.:
             if self.seating is not None and self.seating[0] == k:
@@ -621,6 +823,10 @@ class ContinuousHand:
             target.fill(0.)
         correction = self._correction(feedback, target, tip, missing, dt)
         travel = model.speed*dt
+        if self.seating is not None:
+            # The thumb is moving along a loaded knuckle. Keep the same
+            # speed reserve as at rest while contact can deflect the joint.
+            travel[model.owner == model.chain_size-1] *= .5
         lower = np.maximum(model.lower, previous-travel)
         upper = np.minimum(model.upper, previous+travel)
         if self.uses_rgbd:
@@ -650,20 +856,26 @@ class ContinuousHand:
             # Leave braking distance in the last interval of an approach.
             predicted = prior+correction
             if feedback is not None:
-                # While preserving a positive slit, leave enough braking
-                # distance for the slower of the command and actual hand.
+                # Keep braking even at zero aperture. The desired waypoint
+                # can reach the surface well before the actual finger.
                 actual = tip*feedback[0]+(1.-tip)*feedback[1]
-                predicted = np.where(target > 0., np.maximum(predicted, actual), predicted)
+                predicted = np.maximum(predicted, actual)
             target = target+.20*np.clip(predicted-target, 0., r)
         transit = np.maximum(target, prior)
         # Secant slope of the reciprocal centre distance. Far targets
         # still influence the approach, fine separations have higher leverage.
         accuracy = self.open_gap**2/((r+transit)*(r+target))
-        # One thumb cannot set every aperture independently. As a pair
-        # comes within one pad span of contact, let the posture of distant
-        # fingers take precedence over their distance to this same thumb.
-        closure = max(0., np.max(np.where(missing, 0., 1.-target/r)))
-        accuracy *= r/(r+closure*target)
+        # The shared thumb cannot drive all apertures independently.
+        # A pair farther away than the closest by one pad span loses
+        # attraction smoothly. A one-sided bound can only repel.
+        near = np.ones_like(r)
+        if self.uses_rgbd:
+            spread = np.maximum(target-np.min(np.where(missing, np.inf, target)), 0.)
+            near = np.exp(-(target/r)**2)*np.maximum(0., 1.-(spread/r)**2)**2
+            accuracy *= np.where(missing, 1., near)
+        else:
+            closure = max(0., np.max(1.-target/r))
+            accuracy *= r/(r+closure*target)
         # Delay the shared thumb while the long phalanges cross its approach
         # path. Near the surface the gap itself remains observable even when
         # the human and robot bend by different amounts.
@@ -676,7 +888,7 @@ class ContinuousHand:
         hold = np.max((1.-progress)*~missing)
         goal[-1] = goal[-1]*(1.-hold)+self.rest[-1]*hold
         reach = r+target
-        align = (self.open_gap/r*(r/reach)**3*(~missing)
+        align = (near*self.open_gap/r*(r/reach)**3*(~missing)
                  * np.maximum(0., 1.-target/self.open_gap))[:, None]
         facing_weight = align*tip[:, None]*(1.-hold)
         side_weight = align*((1.-tip)*ready)[:, None]
@@ -715,7 +927,7 @@ class ContinuousHand:
             surface = 1 if model.surfaces is None else 0
             actual = None if feedback is None else feedback[surface]
             centre_goal, k, seat, strength = self._outer_contact(
-                centre_goal, joints, (cap, shell)[surface], closing.gaps.min(), actual, dt)
+                joints, (cap, shell)[surface], closing.gaps.min(), actual, dt)
         else:
             self.seating = None
         # A mesh represents the entire distal surface. When that exact
@@ -725,6 +937,9 @@ class ContinuousHand:
                 accuracy.fill(0.)
             elif pressing:
                 accuracy[k] = 0.
+        planes = None
+        if self.uses_rgbd:
+            planes = self.cover.separating_planes(actual_fk, (closing is None) & (target >= r))
         cached = None
 
         def evaluate(x):
@@ -751,7 +966,7 @@ class ContinuousHand:
             jt = jsep+reach[:, None, None]*jn[-1]
             side_error = pad[-1]-bones[:-1, 2]-centre
             side_jac = jp[-1]-jb[:-1, 2]
-            clearance, slope = self.cover.evaluate(state, wrap, exterior)
+            clearance, slope = self.cover.evaluate(state, wrap, exterior, planes)
             # The measured shell gap is the minimum over the whole distal
             # surface. Its fingertip must not be closer than this minimum.
             excluded = (1.-tip)*accuracy*(pad_gap < target)
