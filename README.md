@@ -1,6 +1,6 @@
 # Franka FR3 ＋ Allegro 四指左手遥操作
 
-本工作树使用 12 月 11 日 20:38 录像复核后的 Franka ＋ Allegro 控制方案。张手按 C 后，Franka 跟随腕姿。Allegro 根据同帧彩色指节、D455 深度与 HaMeR 手形连续控制四指。可见开口、接触和完全遮挡分别按实际观测处理。[本次故障、方法与回放实测](docs/rgbd-fingers-2038.md)
+本工作树是 12 月 12 日的手指映射实验版。张手按 C 后，Franka 跟随腕姿，Allegro 在掌部坐标系内跟随指骨、指腹间隙与拇指靠近方向。仿真默认录制。参见[映射方法、限制与五指手接入](docs/palm-surface-retargeting.md)和[上一版录像诊断](docs/rgbd-fingers-2038.md)。
 
 在已配置的本机运行相机、Gazebo 并录制视频。
 
@@ -48,7 +48,7 @@ fr3-continuous
 | 整机 | [FR3 与 Allegro 左手 URDF](reproduction/fr3/fr3_allegro_sim/urdf/fr3_allegro_left.urdf)、[模型网格和许可证](reproduction/fr3/fr3_allegro_sim/meshes)、[两个轨迹控制器](reproduction/fr3/fr3_allegro_sim/config/controllers.yaml)、[Gazebo 关节插件](reproduction/fr3/fr3_allegro_sim/src/bounded_revolute_hw_sim.cpp) |
 | 人手感知与标定 | [D455 与 HaMeR 入口](perception_hamer/scripts/run_d455_hamer_crop.py)、[张手 C 标定](perception_hamer/src/teleop_control_gate.py)、[实际启动参数](src/allegro_finger_teleop/scripts/fingers_camera.sh) |
 | 腕部到七轴 | 默认使用 9 月 21 日的整体腕姿映射和掌面实测深度，控制点在 Allegro 安装口。可用 `--qb0` 选择相对中性模板的姿态与腕环中心深度补偿。[腕部控制链](src/allegro_finger_teleop/launch/baseline_arm.launch) · [FR3 参数](src/allegro_finger_teleop/config/fr3_whole_wrist.yaml) |
-| 手指到四指 | 以 C 帧为参考，同时拟合四指姿态与三个开口，反馈来自实测机械关节。[彩色与深度测量](perception_hamer/src/rgbd_fingers.py) · [连续映射](src/allegro_finger_teleop/scripts/continuous_hand.py) · [指端表面距离](perception_hamer/src/mano_surface_gaps.py) · [Allegro V4 限位](src/allegro_finger_teleop/scripts/allegro_v4_limits.py) |
+| 手指到四指 | 以 C 帧为参考，在同一问题中拟合手形、表面开口与方向，反馈来自实测机械关节。[手部几何](src/allegro_finger_teleop/scripts/surface_model.py) · [彩色与深度测量](perception_hamer/src/rgbd_fingers.py) · [连续映射](src/allegro_finger_teleop/scripts/continuous_hand.py) · [指端表面距离](perception_hamer/src/mano_surface_gaps.py) · [Allegro V4 限位](src/allegro_finger_teleop/scripts/allegro_v4_limits.py) |
 | 抓取 | 物体受重力、摩擦及接触约束。双侧指腹接触后施加关节弹簧预载。内置样例是食指与拇指抓放一只线轴。[阻抗参数](src/allegro_finger_teleop/config/grasp_impedance.yaml) · [控制代码](src/allegro_finger_teleop/scripts/object_impedance.py) · [抓放验收](src/allegro_finger_teleop/tests/check_gazebo_impedance_pick.py) |
 
 [FRoGGeR 整机模型来源](https://github.com/alberthli/frogger/blob/f91157f96a235fc3b070d7f7ec9f52c3140c2cba/models/fr3_algr/fr3_algr_lh.sdf) · [Franka 官方模型版本](https://github.com/frankarobotics/franka_description/tree/7aeeddc449edf8d62b594f9e36a81da53e7796f9) · [Wonik V4 手官方模型](https://github.com/simlabrobotics/allegro_hand_ros_v4/tree/b19b18ea130c4fbe343f2c178eec6cb55186a4ac) · [9 月 21 日原始腕部基线](https://github.com/yiyidiu/myhandarmtest1/tree/teleop-whole-wrist-scenes-20260921)

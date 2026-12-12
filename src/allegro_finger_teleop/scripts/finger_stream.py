@@ -39,9 +39,12 @@ class Commands:
 
 
 class FingerStream:
-    def __init__(self, model, open_q, arm_model=None, middle_weights=MIDDLE_WEIGHTS, require_wrist_support=False, housing_guard=None, object_pinch=None, pinch_references=None):
+    def __init__(self, model, open_q, arm_model=None, middle_weights=MIDDLE_WEIGHTS,
+                 require_wrist_support=False, housing_guard=None, object_pinch=None,
+                 pinch_references=None, contact_travel=0.):
         self.model = model
         self.object_pinch = object_pinch
+        self.contact_travel = contact_travel
         self.pinch_references = pinch_references
         self.housing_guard = housing_guard
         self.middle_weights = middle_weights
@@ -133,7 +136,9 @@ class FingerStream:
                 raise ValueError("C 帧未看清张开的手，腕部可跟随；需要四指控制时张开左手再按 C")
             reference = read_landmarks(ref["hand_landmarks"])
             if self.object_pinch is None:
-                self.retargeter = ContinuousHand(self.model, self.open_q, reference, ref["hand_landmarks"], self.housing_guard)
+                self.retargeter = ContinuousHand(
+                    self.model, self.open_q, reference, ref["hand_landmarks"],
+                    self.housing_guard, contact_travel=self.contact_travel)
             else:
                 self.retargeter = ImpedanceHand(self.model, self.open_q, reference, ref, self.middle_weights,
                                                 self.object_pinch, self.pinch_references, self.housing_guard)
@@ -167,7 +172,14 @@ class FingerStream:
                 raise ValueError("等待同帧腕姿和手指观测")
             rotation = packet.get("measured_wrist_rotation_row_major")
             previous = np.clip(measured, self.model.lower, self.model.upper) if resuming else self.q
-            if self.object_pinch is None:
+            waiting = (self.object_pinch is None and self.retargeter.uses_rgbd
+                       and observation.get("rgbd_fingers") is None)
+            if waiting:
+                # No motion for an unmeasured hand. An occasional missing secondary
+                # image track is not a new session: keep the last command and clock.
+                # The next observed step still obeys both clocks and the resume bound.
+                reasons.append("等待同帧彩色指节与深度")
+            elif self.object_pinch is None:
                 if self.hand_interrupted:
                     previous = np.clip(measured, self.model.lower, self.model.upper)
                 hand_dt = min(dt, 1/30) if self.hand_interrupted else dt
@@ -178,8 +190,9 @@ class FingerStream:
             else:
                 self.q = self.retargeter.step(points, observation, rotation, capture, previous, dt,
                                               measured, sim_time, resuming, reasons)
-            self.hand_interrupted = False
-            commands.hand, commands.points = self.q, points
+            if not waiting:
+                self.hand_interrupted = False
+                commands.hand, commands.points = self.q, points
         except (ValueError, TypeError, np.linalg.LinAlgError) as exc:
             self.hand_interrupted = True
             if self.object_pinch is not None:

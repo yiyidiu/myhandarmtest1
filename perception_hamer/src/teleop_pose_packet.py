@@ -1216,7 +1216,8 @@ def build_live_teleop_packet(
                                 hand.get("surface_depths_m"), result.pred_keypoints_3d_source_camera_axes,
                                 measured["rotation"], frame.color_intrinsics, surface_meter.pad_radii,
                                 colour=finger_colour_reference, aligned_depth=frame.aligned_depth_raw,
-                                depth_scale=frame.depth_scale_m_per_unit, reconstructed_gaps=gaps)
+                                depth_scale=frame.depth_scale_m_per_unit, reconstructed_gaps=gaps,
+                                primary_pixels=primary_pixels, primary_depths=hand["primary_surface_depths_m"])
                     except (ValueError, RigidTrackingError, np.linalg.LinAlgError) as exc:
                         # A bad finger mesh provides no hand observation for C or control.
                         # Keep the independently measured wrist in this camera packet.

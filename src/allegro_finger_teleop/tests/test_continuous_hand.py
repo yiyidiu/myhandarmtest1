@@ -7,7 +7,8 @@ from perception_hamer.src.mano_surface_gaps import ManoSurfaceGaps
 from test_fingertip_graph import aim_finger, opposition
 from test_wrist_hand import long_hand
 from arm_reference import SelfClearance
-from continuous_hand import ContinuousHand
+from continuous_hand import ContinuousHand, distances
+from surface_model import SurfaceModel
 from retarget import HUMAN, unit
 
 
@@ -33,6 +34,120 @@ class ContinuousGeometryTests(unittest.TestCase):
         meter = ManoSurfaceGaps(PROJECT / ".build/devel/lib/libfr3_arm_clearance.so",
                                 np.arange(12).reshape(4, 3), np.repeat(np.eye(4), 3, axis=0), range(4))
         np.testing.assert_allclose(meter.distances(vertices), [.005, .010, 0.], atol=1.e-7)
+
+    def test_fifth_patch_is_a_fourth_distance_not_the_thumb(self):
+        face = np.array([[0., 0., 0.], [.01, 0., 0.], [0., .01, 0.]])
+        triangles = [face + [0., 0., z] for z in (.001, .003, .008, .015, .0)]
+        meter = ManoSurfaceGaps(PROJECT / ".build/devel/lib/libfr3_arm_clearance.so",
+                                np.arange(15).reshape(5, 3), np.repeat(np.eye(5), 3, axis=0), range(5))
+        np.testing.assert_allclose(meter.distances(np.vstack(triangles)), [.001, .003, .008, .015])
+
+    def test_measured_slit_releases_contact_even_with_closed_mesh_and_rotated_wrist(self):
+        def observation(hand, gap=None):
+            mesh = surface_observation(hand)["distal_surface_gaps_m"]
+            aperture = mesh.copy()
+            if gap is not None:
+                aperture[0] = gap
+            return dict(distal_surface_gaps_m=mesh, rgbd_fingers=dict(
+                points=hand, gaps_m=aperture, traceable=[True]*3))
+
+        mapping = ContinuousHand(self.model, OPEN, self.reference, observation(self.reference),
+                                 contact_travel=.0024)
+        hand = opposition((0,))
+        hand[4] = hand[8]+unit(hand[4]-hand[8])*.007
+        q = np.array(OPEN)
+        for _ in range(20):
+            q = mapping.step(hand, observation(hand, 0.), q, .05, measured=q)
+        gap = lambda x: distances(mapping.model, mapping.model.forward(x, False))[0][0]
+        self.assertLessEqual(gap(q), 0.)
+        turned = hand @ np.array([[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]]) + [.02, -.03, .05]
+        q = mapping.step(turned, observation(turned, .001), q, .05, measured=q)
+        self.assertGreater(gap(q), 0.)
+        # Release without selecting any one of several occluded fingers.
+        hidden = dict(rgbd_fingers=dict(points=turned, traceable=[False]*3,
+                                         gaps_m=[None]*3, bounds_m=[[.04, None]]*3),
+                      distal_surface_gaps_m=[.04]*3)
+        start = q.copy()
+        for _ in range(8):
+            q = mapping.step(turned, hidden, q, .05, measured=q)
+            self.assertTrue(np.all(abs(q-OPEN) <= abs(start-OPEN)+1.e-10))
+        self.assertGreater(gap(q), gap(start))
+
+    def test_shared_curl_without_selecting_an_occluded_partner(self):
+        ref = dict(self.open_observation, rgbd_fingers=dict(
+            points=self.reference, gaps_m=self.open_observation["distal_surface_gaps_m"],
+            traceable=[True]*3))
+        mapper = ContinuousHand(self.model, OPEN, self.reference, ref)
+        hand = self.reference.copy()
+        for k in range(3):
+            hand[HUMAN[k]] = long_hand(k, [1., 1.25, 1.])[HUMAN[k]]
+        hidden = dict(rgbd_fingers=dict(points=hand, traceable=[False]*3, gaps_m=[None]*3,
+                                        bounds_m=[[0., None]]*3),
+                      distal_surface_gaps_m=[0.]*3, surface_depths_m=[.75]*21)
+        q = np.array(OPEN)
+        # Opposing measurements cannot initiate a shared motion.
+        np.testing.assert_array_equal(mapper.step(self.reference, hidden, q, .05), q)
+        for _ in range(25):
+            q = mapper.step(hand, hidden, q, .05)
+        self.assertTrue((q[:12].reshape(3, 4)[:, 1:].sum(axis=1) > np.pi/2).all())
+        np.testing.assert_allclose(q[-4:], OPEN[-4:])
+        self.assertTrue((distances(mapper.model, mapper.model.forward(q, False))[0] > 0.).all())
+
+    def test_occluded_outer_thumb_needs_consistent_centres(self):
+        reference = dict(self.open_observation, rgbd_fingers=dict(
+            points=self.reference, gaps_m=self.open_observation["distal_surface_gaps_m"],
+            traceable=[True]*3))
+        hand = self.reference.copy()
+        for k in range(3):
+            hand[HUMAN[k]] = long_hand(k, [1.1, 1.4, 1.3])[HUMAN[k]]
+        aim_finger(hand, HUMAN[3], [.075, -.012, .072])
+        hidden = dict(rgbd_fingers=dict(points=hand, traceable=[False]*3, gaps_m=[None]*3,
+                                        bounds_m=[[0., None]]*3),
+                      distal_surface_gaps_m=[0., .002, .018], surface_depths_m=[.7]*21)
+        mapper = ContinuousHand(self.model, OPEN, self.reference, reference)
+        # Keep the same long fingers but disagree about the thumb.
+        other = hand.copy()
+        other[HUMAN[3]] = self.reference[HUMAN[3]]
+        for points in (other, hand):
+            q = np.array(OPEN)
+            for step in range(25):
+                q = mapper.step(points, hidden, q, .05, measured=q, restart=step == 0)
+            caps, backs = distances(mapper.model, mapper.model.forward(q, False))
+            self.assertTrue((caps > 0.).all())
+            if points is other:
+                np.testing.assert_allclose(q[-4:], OPEN[-4:])
+            else:
+                self.assertLess(abs(backs.min()), .001)
+
+    def test_rgbd_articulation_invariant_to_wrist_rotation(self):
+        def packet(hand):
+            mesh = surface_observation(hand)
+            return dict(mesh, rgbd_fingers=dict(points=hand, gaps_m=mesh["distal_surface_gaps_m"],
+                                                traceable=[True]*3))
+
+        left, right = [ContinuousHand(self.model, OPEN, self.reference, packet(self.reference))
+                       for _ in range(2)]
+        a = b = np.array(OPEN)
+        for k, angle in enumerate(np.linspace(-np.pi/2, np.pi/2, 12)):
+            x, y = np.cos(angle), np.sin(angle)
+            turn = np.array([[x, 0., y], [0., 1., 0.], [-y, 0., x]])
+            hand = opposition((k//4,))
+            transformed = hand @ turn + [.04, -.03, .02]
+            a = left.step(hand, packet(hand), a, .05, measured=a)
+            b = right.step(transformed, packet(transformed), b, .05, measured=b)
+            np.testing.assert_allclose(b, a, atol=1.e-5)
+
+    def test_surface_derivatives_follow_the_controller_order(self):
+        model = SurfaceModel.allegro(self.model.urdf, self.model.names[::-1])
+        q = .65*model.upper+.35*model.lower
+        cap, shell, jc, js = distances(model, model.forward(q))
+        expected = self.model.kinematics(q[::-1])[0][:, 4]
+        np.testing.assert_allclose(cap, np.linalg.norm(expected[-1]-expected[:-1], axis=1)
+                                   -model.pad_radii[-1]-model.pad_radii[:-1], atol=1.e-9)
+        for j, delta in enumerate(np.eye(model.n)*1.e-6):
+            plus = np.array(distances(model, model.forward(q+delta, False)))
+            minus = np.array(distances(model, model.forward(q-delta, False)))
+            np.testing.assert_allclose((plus-minus)/2.e-6, [jc[:, j], js[:, j]], atol=1.e-7)
 
     def test_positive_aperture_reversal_and_anatomical_identity(self):
         q = np.array(OPEN)

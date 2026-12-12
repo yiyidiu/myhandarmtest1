@@ -66,6 +66,7 @@ def direction_alignment(source, target):
 
 class AllegroModel:
     def __init__(self, urdf, joint_names):
+        self.urdf = urdf
         root = ET.fromstring(urdf)
         nodes = {j.get("name"): j for j in root.findall("joint")}
         links = {l.get("name"): l for l in root.findall("link")}

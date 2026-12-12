@@ -125,6 +125,8 @@ def main():
         rospy.Subscriber("/handarm_sim_demo/target_contacts", ContactsState, object_pinch.observe, queue_size=1)
         object_mode = rospy.Publisher(NS + "/object_pinch", String, queue_size=1)
     stream = FingerStream(model, rospy.get_param(NS + "/open_hand"),
+                          # Gazebo position servo. Other hands default to zero travel at tangency.
+                          contact_travel=rospy.get_param("~contact_travel_m", .0024),
                           middle_weights=rospy.get_param("~middle_weights", list(MIDDLE_WEIGHTS)),
                           housing_guard=housing_guard, object_pinch=object_pinch, pinch_references=pinch_references)
     rospy.set_param(NS + "/fingers_ready", True)

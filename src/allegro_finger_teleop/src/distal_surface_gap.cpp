@@ -5,14 +5,15 @@
 #include <array>
 #include <cmath>
 
-extern "C" int fr3_distal_surface_gaps(const double* xyz, int triangles,
-                                      const int* offsets, double* gaps)
+extern "C" int fr3_distal_patch_gaps(const double* xyz, int triangles, int digits,
+                                    const int* offsets, double* gaps)
 {
-  if (!xyz || !offsets || !gaps || offsets[0] != 0 || offsets[4] != triangles)
+  if (!xyz || !offsets || !gaps || (digits != 4 && digits != 5) ||
+      offsets[0] != 0 || offsets[digits] != triangles)
     return 0;
   try {
-    std::array<fcl::BVHModel<fcl::OBBRSSd>, 4> patches;
-    for (int f = 0; f < 4; ++f) {
+    std::array<fcl::BVHModel<fcl::OBBRSSd>, 5> patches;
+    for (int f = 0; f < digits; ++f) {
       const int count = offsets[f + 1] - offsets[f];
       if (count <= 0 || offsets[f + 1] > triangles)
         return 0;
@@ -30,15 +31,15 @@ extern "C" int fr3_distal_surface_gaps(const double* xyz, int triangles,
         return 0;
     }
     const auto identity = fcl::Transform3d::Identity();
-    for (int f = 0; f < 3; ++f) {
+    for (int f = 0; f < digits - 1; ++f) {
       fcl::DistanceResultd result;
-      const double d = fcl::distance(&patches[f], identity, &patches[3], identity,
+      const double d = fcl::distance(&patches[f], identity, &patches[digits - 1], identity,
                                      fcl::DistanceRequestd(), result);
       if (!std::isfinite(d))
         return 0;
       if (d < 0.0) {
         fcl::CollisionResultd collision;
-        fcl::collide(&patches[f], identity, &patches[3], identity,
+        fcl::collide(&patches[f], identity, &patches[digits - 1], identity,
                      fcl::CollisionRequestd(), collision);
         if (!collision.isCollision()) return 0;
       }
@@ -48,4 +49,10 @@ extern "C" int fr3_distal_surface_gaps(const double* xyz, int triangles,
   } catch (...) {
     return 0;
   }
+}
+
+// Keep the four-patch ABI for existing native replay tools.
+extern "C" int fr3_distal_surface_gaps(const double* xyz, int triangles,
+                                      const int* offsets, double* gaps) {
+  return fr3_distal_patch_gaps(xyz, triangles, 4, offsets, gaps);
 }

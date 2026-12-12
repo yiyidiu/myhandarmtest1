@@ -16,15 +16,16 @@ class ManoSurfaceGaps:
         self.vertex_count = len(weights)
         ownership = weights[faces].mean(axis=1).argmax(axis=1)
         patches = [faces[ownership == j] for j in distal_joints]
-        if len(patches) != 4 or any(len(p) == 0 for p in patches):
+        if len(patches) not in (4, 5) or any(len(p) == 0 for p in patches):
             raise ValueError("Missing MANO distal phalanx surface")
         self.faces = np.concatenate(patches)
         self.offsets = np.cumsum([0] + [len(p) for p in patches], dtype=np.int32)
         self.lib = ctypes.CDLL(str(library))
-        self.measure = self.lib.fr3_distal_surface_gaps
+        self.measure = self.lib.fr3_distal_patch_gaps
         array = np.ctypeslib.ndpointer
         self.measure.argtypes = [array(np.float64, ndim=3, flags="C_CONTIGUOUS"),
-                                 ctypes.c_int, array(np.int32, ndim=1, flags="C_CONTIGUOUS"),
+                                 ctypes.c_int, ctypes.c_int,
+                                 array(np.int32, ndim=1, flags="C_CONTIGUOUS"),
                                  array(np.float64, ndim=1, flags="C_CONTIGUOUS")]
         self.measure.restype = ctypes.c_int
 
@@ -33,8 +34,9 @@ class ManoSurfaceGaps:
         if vertices.shape != (self.vertex_count, 3):
             raise ValueError("Invalid MANO vertex geometry")
         triangles = np.ascontiguousarray(vertices[self.faces], dtype=np.float64)
-        gaps = np.empty(3)
+        digits = len(self.offsets) - 1
+        gaps = np.empty(digits - 1)
         if (not np.isfinite(triangles).all() or
-                not self.measure(triangles, len(triangles), self.offsets, gaps)):
+                not self.measure(triangles, len(triangles), digits, self.offsets, gaps)):
             raise ValueError("Invalid reconstructed distal surfaces")
         return gaps

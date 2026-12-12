@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 from test_retarget import PROJECT  # Adds the workspace to the Noetic test path.
-from perception_hamer.src.rgbd_fingers import cell_separation, observe_rgbd_fingers
+from perception_hamer.src.rgbd_fingers import cell_separation, identifiable_chains, observe_rgbd_fingers
 
 
 INTRINSICS = dict(fx=740., fy=740., ppx=155., ppy=120., width=320, height=240,
@@ -92,6 +92,47 @@ class PadMeasurementTests(unittest.TestCase):
         data = observe_rgbd_fingers(rgb, xy, skin, joints, np.eye(3), INTRINSICS, RADII,
                                     aligned_depth=depth, depth_scale=.001, reconstructed_gaps=np.zeros(3))
         self.assertGreater(data['gaps_m'][0], .003)
+
+    def test_side_view_needs_concordant_distal_tracks_and_depth(self):
+        _, xy, _, _, _ = capture(.0)
+        xy[5] = xy[9]  # index and middle roots coincide in the camera
+        z = np.full(21, .6)
+        radii = RADII*740/.6
+        other = xy.copy()
+        self.assertTrue(identifiable_chains(xy, other, z, radii)[0])
+        other[7:9], other[11:13] = xy[11:13], xy[7:9]
+        self.assertFalse(identifiable_chains(xy, other, z, radii)[0])
+        z[12] = np.nan
+        self.assertFalse(identifiable_chains(xy, xy, z, radii)[0])
+        z[12] = .6
+        xy[12] = xy[8]
+        self.assertFalse(identifiable_chains(xy, xy, z, radii)[0])
+
+    def test_shared_foreground_with_two_projections_still_has_no_upper_bound(self):
+        rgb, xy, skin, joints, depth = capture(.012, RADII[0]+RADII[3]+.012)
+        data = observe_rgbd_fingers(rgb, xy, skin, joints, np.eye(3), INTRINSICS, RADII,
+                                    aligned_depth=depth, depth_scale=.001, reconstructed_gaps=np.zeros(3),
+                                    primary_pixels=xy, primary_depths=skin)
+        self.assertIsNone(data["gaps_m"][0])
+        self.assertIsNone(data["bounds_m"][0][1])
+
+    def test_clipped_search_discs_without_visible_slit_preserve_uncertainty(self):
+        rgb, xy, skin, joints, depth = capture(.005)
+        # Cover only the slit. The same two search discs stay disjoint.
+        x, y = np.rint(xy[4]).astype(int)
+        last = int(round(xy[8, 0]))
+        rgb[y-4:y+5, x:last] = (170, 103, 90)
+        depth[y-4:y+5, x:last] = 597
+        def measure(rgb, depth, origin):
+            return observe_rgbd_fingers(rgb, xy, skin, joints, np.eye(3), INTRINSICS, RADII,
+                                        image_origin=origin, aligned_depth=depth, depth_scale=.001,
+                                        reconstructed_gaps=np.zeros(3), primary_pixels=xy)
+        data = measure(rgb, depth, (0, 0))
+        cropped = measure(rgb[12:, 36:], depth[12:, 36:], (36, 12))
+        self.assertIsNone(data["gaps_m"][0])
+        self.assertEqual(data["bounds_m"][0][0], 0.)
+        self.assertGreater(data["bounds_m"][0][1], .0)
+        np.testing.assert_allclose(data["bounds_m"], cropped["bounds_m"])
 
     def test_high_resolution_distance_preserves_pixel_and_depth_units(self):
         y, x = np.mgrid[:15, :15]
