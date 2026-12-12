@@ -7,7 +7,7 @@ from perception_hamer.src.mano_surface_gaps import ManoSurfaceGaps
 from test_fingertip_graph import aim_finger, opposition
 from test_wrist_hand import long_hand
 from arm_reference import SelfClearance
-from continuous_hand import ContinuousHand, _convex_gap, _cylinder_gap, _shell, distances
+from continuous_hand import ContinuousHand, _convex_gap, _cylinder_gap, _shell, distances, segment_duration
 from surface_model import SurfaceModel
 from retarget import HUMAN, unit
 
@@ -144,6 +144,107 @@ class ContinuousGeometryTests(unittest.TestCase):
             self.assertTrue(np.all((pads[:-1]-bones[:-1, 0]) @ mapping.robot_axes[2] < 0.))
             for _ in range(35):
                 q = mapping.step(self.reference, observed(self.reference), q, .05, measured=q)
+
+    def test_contact_follows_the_same_pair_through_a_label_exchange(self):
+        hand = opposition((1,))
+        swap = np.arange(21)
+        swap[6:9], swap[10:13] = np.arange(10, 13), np.arange(6, 9)
+        mapping = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference),
+                                 contact_travel=.0024)
+
+        def frame(primary, colour):
+            sample = observed(primary)
+            sample["rgbd_fingers"] = observed(colour)["rgbd_fingers"]
+            sample.update(primary_image_landmarks_px=primary[:, 1:]*750.,
+                          image_landmarks_px=colour[:, 1:]*750.,
+                          primary_surface_depths_m=[.75]*21, surface_depths_m=[.75]*21)
+            return sample
+
+        q = np.array(OPEN)
+        for primary, colour, count in [(hand, hand, 25), (hand[swap], hand, 1),
+                                        (hand[swap], hand[swap], 14)]:
+            sample = frame(primary, colour)
+            for _ in range(count):
+                q = mapping.step(primary, sample, q, .05, measured=q)
+            gaps = distances(mapping.model, mapping.model.forward(q, False))[0]
+            self.assertLessEqual(gaps[1], 0.)
+            self.assertTrue(np.all(gaps[[0, 2]] > 0.))
+        # A real release followed by a different pinch must allow a new owner.
+        for shape in (self.reference, opposition((0,))):
+            sample = frame(shape, shape)
+            for _ in range(25):
+                q = mapping.step(shape, sample, q, .05, measured=q)
+        gaps = distances(mapping.model, mapping.model.forward(q, False))[0]
+        self.assertLessEqual(gaps[0], 0.)
+        self.assertGreater(gaps[1], 0.)
+
+    def test_lost_colour_track_needs_depth_and_releases_on_a_slit(self):
+        hand = opposition((2,))
+        colour = self.reference.copy()
+        colour[:5] = hand[:5]
+        sample = observed(hand)
+        sample.update(primary_image_landmarks_px=hand[:, 1:]*750.,
+                      image_landmarks_px=colour[:, 1:]*750.,
+                      primary_surface_depths_m=[.75]*21, surface_depths_m=[.75]*21)
+        data = sample["rgbd_fingers"]
+        data.update(points=colour, gaps_m=[None]*3, traceable=[False]*3,
+                    bounds_m=[[.010, None]]*3, visible_slit=[False]*3)
+        mapping = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference),
+                                 contact_travel=.0024)
+
+        def move(q, n):
+            for _ in range(n):
+                q = mapping.step(hand, sample, q, .05, measured=q)
+            gaps = distances(mapping.model, mapping.model.forward(q, False))[0]
+            self.assertTrue(np.all(gaps[:2] > 0.))
+            return q, gaps[2]
+
+        sample["primary_surface_depths_m"][15] = None
+        q, gap = move(np.array(OPEN), 20)
+        self.assertGreater(gap, 0.)
+        sample["primary_surface_depths_m"][15] = .75
+        q, gap = move(q, 20)
+        self.assertLessEqual(gap, 0.)
+        sample["primary_surface_depths_m"][16] = None
+        q, gap = move(q, 1)
+        self.assertLessEqual(gap, 0.)
+        q, gap = move(q, 10)
+        self.assertGreater(gap, 0.)
+        sample["primary_surface_depths_m"][16] = .75
+        q, gap = move(q, 15)
+        self.assertLessEqual(gap, 0.)
+        data.update(gaps_m=[None, None, .001], traceable=[False, False, True],
+                    bounds_m=[[.010, None], [.010, None], [.001, .001]],
+                    visible_slit=[False, False, True])
+        q, gap = move(q, 2)
+        self.assertGreater(gap, 0.)
+
+    def test_outer_fist_disagreement_is_bounded_and_opening_wins(self):
+        reference = observed(self.reference)
+        hand = closed_hand([.075, -.012, .072])
+        fist = observed(hand, [0., .002, .018])
+        mapping = ContinuousHand(self.model, OPEN, self.reference, reference, contact_travel=.0024)
+        q = np.array(OPEN)
+        for _ in range(32):
+            q = mapping.step(hand, fist, q, .05, measured=q)
+        self.assertEqual(mapping.held, "outside")
+        # Only the primary reconstruction momentarily straightens the hand.
+        q = mapping.step(self.reference, fist, q, .05, measured=q)
+        self.assertIsNotNone(mapping.grasp)
+        for _ in range(6):
+            q = mapping.step(self.reference, fist, q, .05, measured=q)
+        self.assertIsNone(mapping.grasp)
+        for _ in range(30):
+            q = mapping.step(hand, fist, q, .05, measured=q)
+        mapping.step(self.reference, reference, q, .05, measured=q)
+        self.assertIsNone(mapping.grasp)
+
+    def test_tiny_positive_rate_cannot_double_catch_up_speed(self):
+        # Replacement waypoint with 0.08 rad of tracking lag.
+        def duration(rate):
+            return segment_duration(np.array([.08]), rate, np.array([.1]),
+                                    np.zeros(1), rate, np.array([4.]), .01)
+        self.assertAlmostEqual(duration(0.), duration(1.e-7), places=6)
 
     def test_one_overlapping_patch_cannot_close_two_fingers(self):
         hand = opposition((1,))

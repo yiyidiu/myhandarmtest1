@@ -10,6 +10,9 @@ from retarget import direction_alignment, palm_basis, unit
 from surface_model import SurfaceModel
 
 
+LONG_TIPS = np.arange(8, 21, 4)  # Include the little finger even when the robot has fewer digits.
+
+
 def _dot(x, y):
     return np.einsum("fi,fi->f", x, y)
 
@@ -222,6 +225,27 @@ class FingerClearance:
         return np.minimum(0., diff), _projection(normal, change)*(diff < 0.)[:, None]
 
 
+class _Patch(NamedTuple):
+    digit: int            # Anatomical finger at contact onset.
+    source: int           # Current raw HaMeR chain.
+    pixel: Optional[int]  # Supporting colour landmark, if observed.
+    offsets: np.ndarray   # Projected fingertips relative to the thumb, in metres.
+    observed: float       # Last direct support. Missing depth cannot renew this.
+
+
+class _View(NamedTuple):
+    """Same-frame wrist-local chains, camera depths and pair measurements."""
+    hand: np.ndarray
+    colour: np.ndarray
+    primary_z: np.ndarray
+    colour_z: np.ndarray
+    distal: np.ndarray
+    measured: np.ndarray
+    bounds: np.ndarray
+    named: np.ndarray
+    slit: np.ndarray
+
+
 class _Fold(NamedTuple):
     """Shared curl and thumb location observed in two palm-aligned poses."""
     bend: Optional[np.ndarray]
@@ -244,6 +268,11 @@ def _tracking_increment(error, limit, dt):
     return dt/(dt+.1)*np.exp(-.5*(error/limit)**2)*error
 
 
+def _braking_gap(actual, target, span):
+    """Leave the same approach reserve at a pad and at a phalanx."""
+    return .20*np.clip(actual-target, 0., span)
+
+
 def segment_duration(start, rate, goal, measured, measured_rate, rated, dt):
     """Time a replacement waypoint from both reference and joint feedback.
 
@@ -255,9 +284,9 @@ def segment_duration(start, rate, goal, measured, measured_rate, rated, dt):
     carried = np.minimum(direction*rate, direction*measured_rate)
     cruise = .5*rated
     limit = cruise+.5*np.clip(carried, -cruise, cruise)
-    # During a reversal the end of the last ramp can be ahead of feedback.
-    # Allow catch-up only while both references are moving towards the goal.
-    feedback_limit = np.where(carried > 0., rated, limit)
+    # A small positive rate does not justify catching up at full speed.
+    # Only credit motion shared by the measured joint and the active ramp.
+    feedback_limit = np.minimum(rated, limit + np.maximum(carried, 0.))
     return max(dt, np.max(np.abs(goal-start)/limit), np.max(np.abs(goal-measured)/feedback_limit))
 
 
@@ -275,7 +304,8 @@ class ContinuousHand:
         self.hist = deque(maxlen=5)
         self.last_time = self.feedback = None
         self.seating = None
-        self.patch = None  # anatomical digit and matching image landmark while overlapped
+        self.patch = None
+        self.fold_time = -np.inf
         self.held = None  # "inside" or "outside" until the enclosing surface is clear.
         self.grasp = None
         self.uses_rgbd = "rgbd_fingers" in observation
@@ -445,23 +475,68 @@ class ContinuousHand:
                 bend = bends.min(axis=0)
         return _Fold(bend, target, inside, supported, distal)
 
-    def _overlap(self, human, colour, observation, primary_depth, depth, thumb_resolved):
-        """Identify one anatomical tip at a merged thumb silhouette, if possible.
+    def _associate(self, view, xy, uv, half, thumb, source, prior):
+        """Match the two displaced tips, never the wrist or the finger roots."""
+        ids, tips = self.model.ids, LONG_TIPS
+        if source not in ids:
+            return view, xy, uv, source
 
-        The two projections label tips independently. A pixel is evidence of
-        location, even if the two estimates disagree on the name of the tip.
-        Include the little finger in the competition on a four-digit robot.
-        """
+        def exchange(a, b, reach):
+            crossed = np.linalg.norm(a-b[::-1], axis=1)
+            straight = np.linalg.norm(a-b, axis=1)
+            return np.all(crossed < reach) and np.sum(crossed**2) < np.sum(straight**2)
+
+        def order(a, b):
+            points = np.arange(21)
+            ends = tips[[a, b], None]+np.arange(-2, 1)
+            points[ends] = ends[::-1]
+            channels = np.arange(len(ids))
+            pair = np.flatnonzero((ids == a) | (ids == b))
+            channels[pair] = pair[::-1]
+            return points, channels
+
+        # Keep the anatomical finger through a continuous opposition.
+        k = source
+        if prior is not None and prior.digit != source and prior.digit in ids:
+            pair = [prior.source, source]
+            if source == prior.source or exchange(prior.offsets[pair], xy[tips[pair]], half[pair]+thumb):
+                k = prior.digit
+                p, q = order(k, source)
+                view = view._replace(hand=view.hand[p], primary_z=view.primary_z[p],
+                                     distal=view.distal[q])
+                xy = xy[p]
+
+        # The colour labels may exchange earlier or later. Move the depth,
+        # interval and visible slit with their own observed image chain.
+        j = np.linalg.norm(uv[tips]-uv[4], axis=1).argmin()
+        if j in ids and j != k:
+            pair = [k, j]
+            a = xy[tips[pair]]
+            b = uv[tips[pair]]-uv[4]
+            matched = (np.any(view.named & (ids == j))
+                       and np.all(np.linalg.norm(a-b, axis=1) > half[pair])
+                       and exchange(a, b, half[pair]))
+            if (source != k and j == source) or matched:
+                p, q = order(k, j)
+                uv = uv[p]
+                view = view._replace(colour=view.colour[p], colour_z=view.colour_z[p],
+                                     measured=view.measured[q], bounds=view.bounds[q],
+                                     named=view.named[q], slit=view.slit[q])
+        return view, xy, uv, k
+
+    def _overlap(self, view, observation, stamp):
+        """Locate one opposing pair, including competition from the little finger."""
         prior, self.patch = self.patch, None
         ids = self.model.ids
         empty = np.zeros(len(ids), dtype=bool)
         xy = np.asarray(observation.get("primary_image_landmarks_px"), dtype=float)
         uv = np.asarray(observation.get("image_landmarks_px"), dtype=float)
-        if (xy.shape != (21, 2) or uv.shape != xy.shape or depth.shape != (21,)
-                or primary_depth.shape != depth.shape or not np.isfinite([xy, uv]).all()):
-            return empty, empty
+        if (xy.shape != (21, 2) or uv.shape != xy.shape or view.colour_z.shape != (21,)
+                or view.primary_z.shape != (21,) or not np.isfinite([xy, uv]).all()):
+            return view, empty, empty, empty
 
-        tips = np.arange(8, 21, 4)
+        human = view.hand
+        tips = LONG_TIPS
         half = .5*np.linalg.norm(human[tips]-human[tips-1], axis=1)
         thumb = .5*np.linalg.norm(human[4]-human[3])
         span = half+thumb
@@ -469,64 +544,89 @@ class ContinuousHand:
         within = np.flatnonzero(distance < span)
         unique = len(within) == 1
         if not unique and prior is None:
-            return empty, empty
-        k = within[0] if unique else distance.argmin()
-        f = tips[k]
-        j = tips[np.linalg.norm(uv[tips]-uv[4], axis=1).argmin()]
-
-        # Recover the weak-perspective scale from the paired points. Apparent
-        # palm width alone would go to zero as the wrist turns sideways.
+            return view, empty, empty, empty
+        source = within[0] if unique else distance.argmin()
+        # Weak-perspective scale from the whole hand stays usable edge-on.
         design = human-human.mean(axis=0)
         projection = np.linalg.lstsq(design, xy-xy.mean(axis=0), rcond=None)[0]
         scale = np.linalg.norm(projection)/np.sqrt(2.)
-        extent = np.linalg.norm([xy[f]-xy[4], uv[j]-uv[4], xy[4]-uv[4], xy[f]-uv[j]], axis=1)
         if scale <= 0.:
-            return empty, empty
-        if extent.max() >= scale*span[k]:
-            other = np.flatnonzero(np.linalg.norm(colour[tips]-colour[4], axis=1) < span)
-            # Depth lifted along an erroneous ray can collapse the last
-            # thumb bone. Its distant projection cannot veto two overlapping,
-            # depth-supported pads. It cannot confirm contact either.
-            primary_span = np.hypot(extent[0]/scale, primary_depth[4]-primary_depth[f])
-            supported = (not thumb_resolved and extent[2] >= scale*span[k]
-                         and primary_span < thumb and distance[k] < thumb)
-            same = np.array_equal(other, [k]) or supported
-            return (ids == k if unique and same else empty), empty
+            return view, empty, empty, empty
+        xy, uv = (xy-xy[4])/scale, (uv-xy[4])/scale
+        offsets = xy[tips]
+        k = source
+        if unique and np.linalg.norm(offsets[source]) < span[source]:
+            view, xy, uv, k = self._associate(view, xy, uv, half, thumb, source, prior)
+        f = tips[k]
+        j = tips[np.linalg.norm(uv[tips]-uv[4], axis=1).argmin()]
+        extent = np.linalg.norm([xy[f], uv[j]-uv[4], uv[4], xy[f]-uv[j]], axis=1)
+        primary, depth = view.primary_z, view.colour_z
+        width = span[source]
+        near = shared = empty
 
-        # If both tips lack depth, the adjacent joints must agree in both
-        # projections. An absent depth sample is never a zero distance.
-        end = np.array([primary_depth[4]-primary_depth[f], depth[4]-depth[j]])
-        usable = np.isfinite(end)
-        if usable.any():
-            together = np.min(np.abs(end[usable])) < thumb
+        # A distant colour reading on a neighbouring finger does not
+        # constrain the candidate. Preserve a visible slit and measured
+        # positive gaps within this pair's footprint.
+        error = np.linalg.norm(xy[f]-uv[f])
+        lost = np.isnan(view.measured) & (~view.named | (error > width)
+                                          | (np.isnan(view.bounds[:, 1]) & (error > thumb)))
+        if error > width and np.min(np.linalg.norm(xy[tips[tips != f]]-uv[f], axis=1)) < thumb:
+            lost |= np.nan_to_num(view.measured) > width
+        candidate = (ids == k) & ~view.slit & lost
+        if candidate.any() and not np.any(view.measured == 0.):
+            # Separate distal joints and agreement at the thumb must
+            # corroborate the primary tip. One skin return is insufficient.
+            supported = (extent[2] < thumb and np.linalg.norm(xy[3]-xy[f-1]) > width
+                         and abs(primary[3]-primary[f-1]) < thumb)
+            separation = np.hypot(extent[0], primary[4]-primary[f])
+            seen = unique and abs(primary[4]-depth[4]) < thumb and separation < thumb
+            partial = (prior is not None and prior.digit == k and prior.observed >= self.hist[0][0]
+                       and len(within) <= 1 and extent[0] < width and not np.isfinite(separation))
+            if supported and (seen or partial):
+                # Retain an image identity only if it actually saw this patch.
+                witness = j if extent[1] < thumb and extent[3] < width else None
+                self.patch = _Patch(k, source, witness, offsets, stamp if seen else prior.observed)
+                return view, empty, empty, candidate
+
+        if extent.max() >= width:
+            other = np.flatnonzero(np.linalg.norm(view.colour[tips]-view.colour[4], axis=1) < span)
+            collapsed = np.linalg.norm(view.colour[4]-view.colour[3]) < self.band[-1]
+            supported = (collapsed and extent[2] >= width and distance[source] < thumb
+                         and np.hypot(extent[0], primary[4]-primary[f]) < thumb)
+            if unique and (np.array_equal(other, [k]) or supported):
+                near = ids == k
         else:
-            joint = np.array([primary_depth[3]-primary_depth[f-1], depth[3]-depth[j-1]])
-            together = np.isfinite(joint).all() and np.max(np.abs(joint)) < half[k]
-        if together and prior is not None and prior[1] == j and extent[1] < scale*thumb:
-            # A label change on an uninterrupted image patch is not a new pinch.
-            self.patch = prior
-            return ids == prior[0], ids == prior[0]
-        if not unique:
-            return empty, empty
-        if together and extent.max() < scale*thumb:
-            self.patch = k, j
-            return ids == k, ids == k
-        return ids == k, empty
+            end = np.array([primary[4]-primary[f], depth[4]-depth[j]])
+            if np.isfinite(end).any():
+                together = np.nanmin(np.abs(end)) < thumb
+            else:
+                joint = np.array([primary[3]-primary[f-1], depth[3]-depth[j-1]])
+                together = np.isfinite(joint).all() and np.max(np.abs(joint)) < half[source]
+            if together and prior is not None and prior.pixel == j and extent[1] < thumb:
+                k = prior.digit
+                shared = near = ids == k
+            elif unique:
+                near = ids == k
+                if together and extent.max() < thumb:
+                    shared = near
+        if shared.any():
+            self.patch = _Patch(k, source, j, offsets, stamp)
+        return view, near, shared, empty
 
-    def _aperture(self, human, observation, primary, depth, distal, sample, thumb_resolved):
-        photo, measured, bounds, labelled, slit = sample
+    def _aperture(self, view, observation, near, shared, depth_contact):
+        human, photo, distal = view.hand, view.colour, view.distal
+        measured, bounds, labelled, slit = view.measured, view.bounds, view.named, view.slit
         lo, upper = bounds.T
         hi = np.where(np.isnan(upper), np.inf, upper)
         tips = self.model.tips
         a = human[tips[:-1]]-human[tips[-1]]
         b = photo[tips[:-1]]-photo[tips[-1]]
-        near, shared = self._overlap(human, photo, observation, primary, depth, thumb_resolved)
 
         # One physical patch can change label in a side view. Do not also
         # assign its zero to a second digit in the same image.
-        reassigned = self.patch is not None and self.patch[1] != 8+4*self.patch[0]
+        reassigned = self.patch is not None and self.patch.pixel != 8+4*self.patch.digit
         if reassigned and np.any(shared & ~labelled & (lo == 0.)):
-            contested = (tips[:-1] == self.patch[1]) & (measured == 0.)
+            contested = (tips[:-1] == self.patch.pixel) & (measured == 0.)
             hi[contested], measured[contested] = np.inf, np.nan
 
         # Positive depths on an overlapping silhouette can be different
@@ -538,13 +638,13 @@ class ContinuousHand:
         # A range on a different image chain cannot constrain this pair.
         alias = shared & reassigned & np.isnan(measured)
         recovered = near & ~slit & (~np.isfinite(hi) | alias)
-        contact = (near & merged & ~slit) | (recovered & shared & (alias | (lo == 0.)))
-        labelled = labelled | recovered
+        contact = depth_contact | (near & merged & ~slit) | (recovered & shared & (alias | (lo == 0.)))
+        labelled = labelled | recovered | contact
         estimated = np.where(contact, 0., np.maximum(lo, distal))
         lo = np.where(contact, 0., lo)
         hi = np.where(recovered | contact, estimated, hi)
         measured = np.where(recovered | contact, estimated, measured)
-        if not np.any(shared & (measured == 0.)):
+        if not np.any((shared | depth_contact) & (measured == 0.)):
             self.patch = None
 
         # Incompatible depth projections give a range, except where a
@@ -561,8 +661,7 @@ class ContinuousHand:
             while self.hist and stamp-self.hist[0][0] > .20:
                 self.hist.popleft()
             human = np.asarray(points, dtype=float)
-            sample = self._rgbd(observation)
-            points, aperture, bounds, known, slit = sample
+            points, aperture, bounds, known, slit = self._rgbd(observation)
             if self.uses_mesh:
                 distal = self._pairs(observation.get("distal_surface_gaps_m"))
                 if np.shape(human) != (21, 3) or not np.isfinite(human).all():
@@ -575,8 +674,11 @@ class ContinuousHand:
                 # depths. Reject the direction of a thumb segment that
                 # shrank below half its calibrated length in 3D.
                 thumb_resolved = np.linalg.norm(points[4]-points[3]) >= self.band[-1]
-                aperture, lo, hi, known = self._aperture(
-                    human, observation, primary, depth, distal, sample, thumb_resolved)
+                view = _View(human, points, primary, depth, distal, aperture, bounds, known, slit)
+                view, near, shared, depth_contact = self._overlap(view, observation, stamp)
+                human, points, distal, slit = view.hand, view.colour, view.distal, view.slit
+                primary, depth = view.primary_z, view.colour_z
+                aperture, lo, hi, known = self._aperture(view, observation, near, shared, depth_contact)
                 human = self.palm.register(human)[0] @ self.basis
             else:
                 lo, hi = bounds.T
@@ -594,7 +696,7 @@ class ContinuousHand:
         if self.uses_rgbd and self.uses_mesh:
             facing = _facing(human[model.human])
             if thumb_resolved:
-                facing = .5*(facing+_facing(palm[model.human]))
+                facing = np.where(depth_contact, facing, .5*(facing+_facing(palm[model.human])))
         posture = human if self.uses_rgbd and self.uses_mesh else palm
         x = (posture @ self.robot_axes)[model.human]
         missing = ~known | ~np.isfinite(hi)
@@ -628,13 +730,21 @@ class ContinuousHand:
                 if len(recent) == 1:
                     self.grasp = None
                 # A first group return must cancel the old pinch immediately.
-                # Use the same current-frame evidence to start releasing.
+                # Start to release as soon as the current tips clearly extend.
                 current = np.asarray(poses)[:, :-1]
                 extended = np.median(current[:, :, 3, 2]-current[:, :, 0, 2], axis=1) >= 0.
                 if not (self.held == "outside" and extended.any()):
                     entry = self.grasp is None
                     fold = self._fold(np.asarray(poses) if entry else tracks, depth, known,
                                       self.hist[-1][4] if entry else distal)
+                if fold is not None:
+                    self.fold_time = stamp
+                elif (self.held == "outside" and self.grasp is not None
+                      and self.fold_time >= self.hist[0][0]):
+                    # A tip can pass its base with the last joint still curled.
+                    # Bridge only a short disagreement in the existing window.
+                    if np.any(np.all(current[:, :, 3, 2] < current[:, :, 1, 2], axis=1)):
+                        fold = self.grasp
                 self.grasp = fold
         # Select a single receiving surface. Averaging distances to two
         # distinct solids could require penetration to produce a zero gap.
@@ -860,7 +970,7 @@ class ContinuousHand:
                 # can reach the surface well before the actual finger.
                 actual = tip*feedback[0]+(1.-tip)*feedback[1]
                 predicted = np.maximum(predicted, actual)
-            target = target+.20*np.clip(predicted-target, 0., r)
+            target = target+_braking_gap(predicted, target, r)
         transit = np.maximum(target, prior)
         # Secant slope of the reciprocal centre distance. Far targets
         # still influence the approach, fine separations have higher leverage.
@@ -920,7 +1030,11 @@ class ContinuousHand:
             if measured is not None:
                 # Share one travel budget in squared norm across simultaneous contacts.
                 travel_per_pad = self.contact_travel/np.sqrt(max(1, np.count_nonzero(distance == 0.)))
-                distance = np.where(distance == 0., -travel_per_pad, distance)
+                actual_gap = feedback[0]
+                if model.surfaces is None:
+                    actual_gap = np.where(reverse, _shell(model, actual_fk, True), feedback[1])
+                braking = _braking_gap(actual_gap, distance, r)
+                distance = np.where(distance == 0., -travel_per_pad, distance)+braking
             touch = (self.open_gap/r)**2*(r/(r+np.maximum(approach_gap, distance)))**3
         pressing = exterior and closing.gaps is not None and closing.gaps.min() < r.min()
         if pressing:
