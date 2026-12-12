@@ -73,6 +73,30 @@ class ContinuousGeometryTests(unittest.TestCase):
             self.assertTrue(np.all(abs(q-OPEN) <= abs(start-OPEN)+1.e-10))
         self.assertGreater(gap(q), gap(start))
 
+    def test_positive_gap_does_not_wind_up_when_the_servo_lags(self):
+        def observation(points, gap=None):
+            data = surface_observation(points)
+            apertures = data["distal_surface_gaps_m"].copy()
+            if gap is not None:
+                apertures[2] = gap
+            data["rgbd_fingers"] = dict(points=points, gaps_m=apertures, traceable=[True]*3)
+            return data
+
+        mapper = ContinuousHand(self.model, OPEN, self.reference, observation(self.reference),
+                                contact_travel=.0024)
+        hand = opposition((2,))
+        q = np.array(OPEN)
+        for _ in range(25):
+            q = mapper.step(hand, observation(hand, .0027), q, .05, measured=q)
+        # Hold the larger measured aperture while the reference approaches.
+        # Previously the stored correction drove the commanded surfaces through
+        # one another even though every measurement requested a positive gap.
+        delayed = q.copy()
+        for _ in range(12):
+            q = mapper.step(hand, observation(hand, .00115), q, .05, measured=delayed)
+            pad_gap = distances(mapper.model, mapper.model.forward(q, False))[0][2]
+            self.assertGreater(pad_gap, 0.)
+
     def test_shared_curl_without_selecting_an_occluded_partner(self):
         ref = dict(self.open_observation, rgbd_fingers=dict(
             points=self.reference, gaps_m=self.open_observation["distal_surface_gaps_m"],

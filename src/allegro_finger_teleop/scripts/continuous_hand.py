@@ -327,6 +327,9 @@ class ContinuousHand:
         self.feedback = target, tip
         closed = (target == 0.) & ~missing
         self.bias[closed | missing] = 0.
+        # Do not integrate unfinished servo motion into a command beyond
+        # tangency. Only a measured zero permits extra closing travel.
+        self.bias = np.minimum(self.bias, target)
         # A simulated compliant servo may need finite travel at tangency. Do
         # not carry it across release or use it for a missing or positive gap.
         if feedback is None:
