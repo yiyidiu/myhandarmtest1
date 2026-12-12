@@ -7,7 +7,7 @@ from perception_hamer.src.mano_surface_gaps import ManoSurfaceGaps
 from test_fingertip_graph import aim_finger, opposition
 from test_wrist_hand import long_hand
 from arm_reference import SelfClearance
-from continuous_hand import ContinuousHand, distances
+from continuous_hand import ContinuousHand, _convex_gap, _cylinder_gap, _shell, distances
 from surface_model import SurfaceModel
 from retarget import HUMAN, unit
 
@@ -16,6 +16,21 @@ def surface_observation(points):
     # Only this synthetic hand uses four ball centres of known 5 mm radius as its markers.
     span = np.linalg.norm(points[[8, 12, 16]] - points[4], axis=1)
     return {"distal_surface_gaps_m": np.maximum(span - .010, 0.)}
+
+
+def observed(points, gaps=None):
+    if gaps is None:
+        gaps = surface_observation(points)["distal_surface_gaps_m"]
+    return dict(distal_surface_gaps_m=gaps, rgbd_fingers=dict(
+        points=points, gaps_m=np.array(gaps), traceable=[True]*3))
+
+
+def closed_hand(thumb):
+    hand = human_hand()
+    for k in range(3):
+        hand[HUMAN[k]] = long_hand(k, [1.1, 1.4, 1.3])[HUMAN[k]]
+    aim_finger(hand, HUMAN[3], thumb)
+    return hand
 
 
 class ContinuousGeometryTests(unittest.TestCase):
@@ -72,6 +87,65 @@ class ContinuousGeometryTests(unittest.TestCase):
             q = mapping.step(turned, hidden, q, .05, measured=q)
             self.assertTrue(np.all(abs(q-OPEN) <= abs(start-OPEN)+1.e-10))
         self.assertGreater(gap(q), gap(start))
+
+    def test_opposed_depth_projections_neither_invent_nor_break_contact(self):
+        hand = opposition((2,))
+        mapping = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference),
+                                 contact_travel=.0024)
+        inconsistent = observed(hand)
+        colour = hand.copy()
+        colour[4] = hand[16]+2.*(hand[16]-hand[4])
+        inconsistent["rgbd_fingers"].update(points=colour, visible_slit=[False]*3)
+        inconsistent["rgbd_fingers"]["gaps_m"][2] = .009
+        q = np.array(OPEN)
+        for obs, touching in [(inconsistent, False), (observed(hand), True), (inconsistent, True)]:
+            for _ in range(25):
+                q = mapping.step(hand.tolist(), obs, q, .05, measured=q)
+            gap = distances(mapping.model, mapping.model.forward(q, False))[0][2]
+            self.assertEqual(gap <= 0., touching)
+        inconsistent["rgbd_fingers"]["visible_slit"][2] = True
+        q = mapping.step(hand, inconsistent, q, .05, measured=q)
+        self.assertGreater(distances(mapping.model, mapping.model.forward(q, False))[0][2], 0.)
+
+    def test_inside_thumb_stays_in_place_until_fingers_begin_to_open(self):
+        ref = observed(self.reference)
+        hand = closed_hand([.035, .006, .073])
+        fist = observed(hand, [0.]*3)
+        mapper = ContinuousHand(self.model, OPEN, self.reference, ref, contact_travel=.0024)
+        q = np.array(OPEN)
+        for _ in range(45):
+            q = mapper.step(hand, fist, q, .05, measured=q)
+        bones, pad = mapper.model.forward(q, False)[:2]
+        self.assertGreater(np.min((bones[:-1, 1]-pad[-1]) @ mapper.robot_axes[0]), 0.)
+        self.assertTrue(np.all((pad[:-1]-bones[:-1, 0]) @ mapper.robot_axes[2] < 0.))
+        for _ in range(3):
+            prev = q
+            q = mapper.step(self.reference, ref, q, .05, measured=q)
+        np.testing.assert_allclose(q[-4:], prev[-4:])
+        self.assertLess(q[:12].reshape(3, 4)[:, 1:].sum(), prev[:12].reshape(3, 4)[:, 1:].sum())
+        for _ in range(20):
+            q = mapper.step(self.reference, ref, q, .05, measured=q)
+        self.assertLess(np.linalg.norm(q[-4:]-OPEN[-4:]), np.linalg.norm(prev[-4:]-OPEN[-4:]))
+
+    def test_outer_fist_frees_a_pinching_digit_while_other_fingers_move(self):
+        mapper = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference),
+                                contact_travel=.0024)
+        pinch = opposition((0,))
+        q = np.array(OPEN)
+        for _ in range(25):
+            q = mapper.step(pinch, observed(pinch), q, .05, measured=q)
+        self.assertLessEqual(distances(mapper.model, mapper.model.forward(q, False))[0][0], 0.)
+        hand = closed_hand([.075, -.012, .072])
+        fist = observed(hand, [0., .002, .018])
+        # The thumb is still in the index finger's path after tracking resumes.
+        first = mapper.step(hand, fist, q, .05, measured=q, restart=True)
+        np.testing.assert_allclose(first[:4], q[:4])
+        self.assertGreater(first[5], q[5])
+        self.assertGreater(distances(mapper.model, mapper.model.forward(first, False))[0][0], 0.)
+        q = first
+        for _ in range(24):
+            q = mapper.step(hand, fist, q, .05, measured=q)
+        self.assertTrue((q[:12].reshape(3, 4)[:, 1:].sum(axis=1) > np.pi).all())
 
     def test_positive_gap_does_not_wind_up_when_the_servo_lags(self):
         def observation(points, gap=None):
@@ -161,17 +235,36 @@ class ContinuousGeometryTests(unittest.TestCase):
             b = right.step(transformed, packet(transformed), b, .05, measured=b)
             np.testing.assert_allclose(b, a, atol=1.e-5)
 
+    def test_rotated_distal_cylinder_side_end_and_rim(self):
+        # With the link rotated, the shaft is parallel to the palm X axis.
+        frame = np.array([[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]])
+        shaft = np.array([[0., 0., .020, 0., 0., 1., .012, .020]])
+        samples = np.array([[.017, .020, 0.], [.045, .006, 0.], [.044, .015, 0.]])
+        gap, normal = _cylinder_gap(samples, np.broadcast_to(frame, (3, 3, 3)), shaft)
+        np.testing.assert_allclose(gap, [.008, .005, .005], atol=1.e-9)
+        np.testing.assert_allclose(normal, [[0., 1., 0.], [1., 0., 0.], [.8, .6, 0.]], atol=1.e-9)
+
     def test_surface_derivatives_follow_the_controller_order(self):
-        model = SurfaceModel.allegro(self.model.urdf, self.model.names[::-1])
+        model = SurfaceModel.allegro(self.model.urdf, self.model.names[::-1],
+                                     library=PROJECT / ".build/devel/lib/libfr3_arm_clearance.so")
+        def solid_gap(fk):
+            centres = fk[0][:, 2]+(fk[2] @ model.body_offsets[..., None])[..., 0]
+            return _convex_gap(model.solids, centres, fk)
+
         q = .65*model.upper+.35*model.lower
+        _, solid = solid_gap(model.forward(q))
         cap, shell, jc, js = distances(model, model.forward(q))
+        _, reverse = _shell(model, model.forward(q), reverse=True)
         expected = self.model.kinematics(q[::-1])[0][:, 4]
         np.testing.assert_allclose(cap, np.linalg.norm(expected[-1]-expected[:-1], axis=1)
                                    -model.pad_radii[-1]-model.pad_radii[:-1], atol=1.e-9)
+        def changes(fk):
+            return np.array([*distances(model, fk), _shell(model, fk, reverse=True), solid_gap(fk)])
+
         for j, delta in enumerate(np.eye(model.n)*1.e-6):
-            plus = np.array(distances(model, model.forward(q+delta, False)))
-            minus = np.array(distances(model, model.forward(q-delta, False)))
-            np.testing.assert_allclose((plus-minus)/2.e-6, [jc[:, j], js[:, j]], atol=1.e-7)
+            plus, minus = (model.forward(q+step, False) for step in (delta, -delta))
+            expected = [jc[:, j], js[:, j], reverse[:, j], solid[:, j]]
+            np.testing.assert_allclose((changes(plus)-changes(minus))/2.e-6, expected, atol=1.e-7)
 
     def test_positive_aperture_reversal_and_anatomical_identity(self):
         q = np.array(OPEN)

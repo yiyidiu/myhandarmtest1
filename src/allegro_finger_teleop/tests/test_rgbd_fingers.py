@@ -92,6 +92,26 @@ class PadMeasurementTests(unittest.TestCase):
         data = observe_rgbd_fingers(rgb, xy, skin, joints, np.eye(3), INTRINSICS, RADII,
                                     aligned_depth=depth, depth_scale=.001, reconstructed_gaps=np.zeros(3))
         self.assertGreater(data['gaps_m'][0], .003)
+        self.assertTrue(data['visible_slit'][0])
+
+    def test_overlapping_roots_can_be_separated_away_from_the_thumb(self):
+        _, xy, _, _, _ = capture(.005)
+        xy[5] = xy[9]
+        xy[4] = [80., 110.]
+        xy[7:9] = [[140., 100.], [140., 80.]]
+        xy[11:13] = [[170., 100.], [170., 80.]]
+        other = xy.copy()
+        # Only the colour image fully resolves the two fingertip discs.
+        other[12] = [153., 80.]
+        z, radii = np.full(21, .6), RADII*740/.6
+        self.assertTrue(identifiable_chains(xy, other, z, radii)[0])
+        z[11] = np.nan
+        self.assertFalse(identifiable_chains(xy, other, z, radii)[0])
+        z[11], other[12, 0] = .6, 127.
+        self.assertFalse(identifiable_chains(xy, other, z, radii)[0])
+        other[12, 0] = 153.
+        xy[4] = xy[8]
+        self.assertFalse(identifiable_chains(xy, other, z, radii)[0])
 
     def test_side_view_needs_concordant_distal_tracks_and_depth(self):
         _, xy, _, _, _ = capture(.0)

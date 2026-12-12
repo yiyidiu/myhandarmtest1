@@ -21,6 +21,7 @@ from after_fr3_ready import pin_gazebo_physics
 from arm_reference import SelfClearance
 from finger_stream import FingerStream
 from object_impedance import ObjectPinch
+from surface_model import SurfaceModel
 from retarget import AllegroModel, MIDDLE_WEIGHTS
 from side_pinch import load_pinch_profile
 
@@ -60,7 +61,20 @@ def main():
     mode = rospy.get_param("~source")
     names = rospy.get_param(NS + "/hand_controller/joints")
     description = rospy.get_param("/robot_description")
-    model = AllegroModel(description, names)
+    arm_names = rospy.get_param(NS + "/arm_controller/joints")
+    housing_guard = SelfClearance(description, arm_names + names)
+    impedance = rospy.has_param("~grasp_gains")
+    if impedance:
+        model = AllegroModel(description, names)
+    else:
+        model = SurfaceModel.allegro(description, names, library=housing_guard.lib)
+        # Plan with the same velocity budget used for trajectory replacement.
+        # Reserve one joint feedback period for deflection near a hard stop.
+        rated_speed = model.speed.copy()
+        model.speed *= .50
+        reserve = model.speed/rospy.get_param(NS + "/joint_state_controller/publish_rate")
+        model.lower += reserve
+        model.upper -= reserve
     follow_wrist = rospy.get_param("~follow_wrist", True)
     state = [None]
     def observe(msg):
@@ -68,7 +82,9 @@ def main():
         if all(name in positions for name in names):
             q = np.array([positions[n] for n in names])
             if np.isfinite(q).all():
-                state[0] = (msg.header.stamp.to_sec(), q)
+                speeds = dict(zip(msg.name, msg.velocity))
+                dq = np.array([speeds.get(n, 0.) for n in names])
+                state[0] = (msg.header.stamp.to_sec(), q, np.where(np.isfinite(dq), dq, 0.))
     rospy.Subscriber(NS + "/joint_states", JointState, observe, queue_size=1)
     command_topic = ("/full_robot_self_collision_guard/requested_hand_command" if follow_wrist
                      else NS + "/hand_controller/command")
@@ -111,10 +127,8 @@ def main():
         time.sleep(.1)
     if rospy.is_shutdown():
         return
-    arm_names = rospy.get_param(NS + "/arm_controller/joints")
-    housing_guard = SelfClearance(description, arm_names + names)
     object_pinch = None
-    if rospy.has_param("~grasp_gains"):
+    if impedance:
         pinch_references = load_pinch_profile(os.environ.get('FR3_PINCH_PROFILE'))
         gains = rospy.get_param("~grasp_gains")
         enable_grasp_impedance(names, gains)
@@ -140,7 +154,7 @@ def main():
             if packet is None:
                 continue
             now = rospy.Time.now().to_sec()
-            stamp, measured = state[0]
+            stamp, measured, _ = state[0]
             if not -.02 <= now-stamp <= .4:
                 continue
             result = stream.accept_frame(packet, time.monotonic(), now, measured)
@@ -154,16 +168,24 @@ def main():
                 # waypoints. A replacement can arrive before the last
                 # endpoint. Account for that segment and for actual lag
                 # if a safety hold or contact stopped the previous move.
-                feedback = state[0][1]
+                _, feedback, measured_rate = state[0]
                 start = feedback
+                velocity = 0.
                 if segment is not None:
                     token, last, origin, end, period = segment
                     elapsed = issued-last
-                    if token == stream.token and 0. <= elapsed < period:
-                        start = origin+(end-origin)*(elapsed/period)
-                # Leave room for the measured transient of the Gazebo servo.
-                reference_time = np.max(np.abs(result.hand-start)/(.75*model.speed))
-                feedback_time = np.max(np.abs(result.hand-feedback)/model.speed)
+                    if token == stream.token and 0. <= elapsed <= period+result.dt:
+                        # The trajectory holds its endpoint while actual
+                        # joints may still be catching up or rebounding.
+                        start = origin+(end-origin)*min(elapsed/period, 1.)
+                        velocity = (end-origin)/period
+                # Reserve space for the larger opposing rate. The joint can
+                # rebound even when the preceding reference is stationary.
+                direction = np.sign(result.hand-start)
+                opposing = np.maximum(-direction*velocity, -direction*measured_rate)
+                rate = model.speed-.5*np.clip(opposing, 0., model.speed)
+                reference_time = np.max(np.abs(result.hand-start)/rate)
+                feedback_time = np.max(np.abs(result.hand-feedback)/rated_speed)
                 duration = max(duration, reference_time, feedback_time)
                 segment = stream.token, issued, start, result.hand, duration
             publish_joints(commands, names, result.hand, duration)

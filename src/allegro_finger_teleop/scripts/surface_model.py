@@ -1,5 +1,6 @@
 """Hand morphology and differential kinematics for palm-frame surface tracking."""
 import ctypes
+from itertools import product
 import weakref
 import xml.etree.ElementTree as ET
 
@@ -14,7 +15,7 @@ class ConvexPads:
     """Optional convex pad vertices in the respective distal link frames."""
 
     def __init__(self, library, clouds):
-        lib = ctypes.CDLL(str(library))
+        lib = library if isinstance(library, ctypes.CDLL) else ctypes.CDLL(str(library))
         real = np.ctypeslib.ndpointer(np.float64, flags="C_CONTIGUOUS")
         integer = np.ctypeslib.ndpointer(np.int32, flags="C_CONTIGUOUS")
         ptr = ctypes.c_void_p
@@ -79,10 +80,10 @@ class SurfaceModel:
     """
 
     @classmethod
-    def allegro(cls, description, names):
+    def allegro(cls, description, names, *, library=None):
         digits = [dict(tip=int(tip), link="algr_lh_" + name + "_ds")
                   for tip, name in zip(HUMAN[:, -1], DIGITS)]
-        return cls(description, names, "algr_lh_palm", digits,
+        return cls(description, names, "algr_lh_palm", digits, library=library,
                    flexion_only=[n for n in names if n.endswith(("_mcp", "_pip", "_dip", "_ipl"))])
 
     def __init__(self, urdf, names, palm, digits, *, library=None, flexion_only=()):
@@ -90,6 +91,12 @@ class SurfaceModel:
         nodes = {j.find("child").get("link"): j for j in root.findall("joint")}
         links = {link.get("name"): link for link in root.findall("link")}
         self.names = list(names)
+        boxes = [g for g in links[palm].findall("collision") if g.find("geometry/box") is not None]
+        self.palm_boxes = None
+        if boxes:
+            self.palm_boxes = (np.array([_origin(g, "xyz") for g in boxes]),
+                               matrices(Rotation.from_euler("xyz", [_origin(g, "rpy") for g in boxes])),
+                               np.array([.5*coordinate(g.find("geometry/box"), "size") for g in boxes]))
         self.tips = np.array([row["tip"] for row in digits], dtype=int)
         if (len(digits) < 2 or self.tips[-1] != 4 or len(set(self.tips)) != len(digits)
                 or not set(self.tips).issubset({4, 8, 12, 16, 20})):
@@ -124,7 +131,8 @@ class SurfaceModel:
         self.lower, self.upper, self.speed = np.empty((3, n))
         self.pad_offsets, self.normal = np.empty((2, f, 3))
         self.pad_radii = np.empty(f)
-        self.body_offsets, self.half_extents = np.empty((2, f-1, 3))
+        shafts = np.zeros((f, 8))  # centre, axis, radius, half-length in distal link coordinates
+        self.body_offsets, self.half_extents = np.empty((2, f, 3))
         self.flexion_only = np.array([self.names.index(j) for j in flexion_only], dtype=int)
         for i, (chain, item) in enumerate(zip(chains, digits)):
             start = depth-len(chain)
@@ -151,20 +159,27 @@ class SurfaceModel:
                 cap, = [c for c in collisions if c.find("geometry/sphere") is not None]
                 self.pad_offsets[i] = _origin(cap, "xyz")
                 self.pad_radii[i] = float(cap.find("geometry/sphere").get("radius"))
+            cylinders = [c for c in collisions if c.find("geometry/cylinder") is not None]
+            if len(cylinders) == 1 and "vertices" not in item:
+                shaft = cylinders[0]
+                body = shaft.find("geometry/cylinder")
+                direction = Rotation.from_euler("xyz", _origin(shaft, "rpy")).apply([0., 0., 1.])
+                shafts[i] = np.r_[_origin(shaft, "xyz"), direction,
+                                  float(body.get("radius")), .5*float(body.get("length"))]
             if "normal" in item:
                 self.normal[i] = unit(np.asarray(item["normal"], dtype=float))
             else:
                 forward = unit(self.pad_offsets[i])
                 self.normal[i] = unit(forward + unit(np.cross(self.axes[i, -1], forward)))
-            if i < f-1:
-                if "shell" in item:
-                    self.body_offsets[i], self.half_extents[i] = item["shell"]
-                else:
-                    box, = [c for c in collisions if c.find("geometry/box") is not None]
-                    if np.any(_origin(box, "rpy")):
-                        raise ValueError("Provide aligned shell dimensions for a rotated box")
-                    self.body_offsets[i] = _origin(box, "xyz")
-                    self.half_extents[i] = .5*coordinate(box.find("geometry/box"), "size")
+            if "shell" in item:
+                self.body_offsets[i], self.half_extents[i] = item["shell"]
+            else:
+                box, = [c for c in collisions if c.find("geometry/box") is not None]
+                if np.any(_origin(box, "rpy")):
+                    raise ValueError("Provide aligned shell dimensions for a rotated box")
+                self.body_offsets[i] = _origin(box, "xyz")
+                self.half_extents[i] = .5*coordinate(box.find("geometry/box"), "size")
+        self.shafts = shafts if np.any(shafts[:, 6]) else None
         metrics = np.r_[self.pad_radii, self.half_extents.ravel(), self.speed, self.upper-self.lower]
         if not np.isfinite(metrics).all() or (metrics <= 0.).any():
             raise ValueError("Invalid finger dimensions or motion limits")
@@ -173,11 +188,16 @@ class SurfaceModel:
         self.pivots = np.stack([self.mask*(np.arange(depth) < col[:, None])[:, None, :]
                                 for col in self.bones.T], axis=1)
         self.rows = np.arange(f)
-        self.surfaces = None
+        self.surfaces = self.solids = None
         if any("vertices" in d for d in digits):
             if library is None or not all("vertices" in d for d in digits):
                 raise ValueError("Provide all convex pads and the geometry library")
             self.surfaces = ConvexPads(library, [d["vertices"] for d in digits])
+        elif library is not None:
+            # Reuse the same convex distance primitive for hard phalanges.
+            signs = np.array(list(product((-1., 1.), repeat=3)))
+            corners = self.body_offsets[:, None]+signs*self.half_extents[:, None]
+            self.solids = ConvexPads(library, corners)
 
     def palm_axes(self):
         # Express human palm coordinates in the robot's palm frame. Neutral

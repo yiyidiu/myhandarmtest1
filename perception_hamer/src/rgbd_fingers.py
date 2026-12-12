@@ -53,13 +53,18 @@ def identifiable_chains(xy, primary, depths, projected, primary_depths=None):
             agreement = np.linalg.norm(primary_chains[:, 2:]-chains[:, 2:], axis=2)
             neighbour = joint & (agreement.max(axis=1) <= widths) & ~close
             resolved |= apart & ((support[:-1] & neighbour[1:]) | (neighbour[:-1] & support[1:]))
-        resolved |= apart & support[1:] & support[:-1]
         # A visible root does not separate two superposed fingertip
         # measurements, especially when they share the thumb silhouette.
         separate = np.linalg.norm(a[:, 1], axis=1) >= total
         # Remote foreshortened tips can still articulate. Two neighbouring
         # tips competing for the thumb patch require disjoint projections.
         clear = ~(close[:-1] | close[1:])
+        # Remote tips can be labelled by their separated distal joints
+        # when tip ordering agrees and both RGB patches are disjoint.
+        joint = np.isfinite(depths[7::4])
+        remote = (clear & separate & joint[:-1] & joint[1:]
+                  & (contrast[:, 0] > total) & (contrast[:, 1] > width))
+        resolved |= (apart | remote) & support[1:] & support[:-1]
         shared = close[:-1] & close[1:]
         distinguishable = (contrast[:, 1] >= width) | (clear & (np.linalg.norm(a[:, 1], axis=1) >= width))
         resolved &= separate | (distinguishable & ~shared)
@@ -373,6 +378,7 @@ def observe_rgbd_fingers(rgb, pixels, depths, model_camera, rotation, intrinsics
     centre_depths, supported = zip(*depth_observations)
     centres = deproject_pixels(centre_pixels, np.asarray(centre_depths), intrinsics)
     gaps, bounds = [], []
+    slit = [False]*(len(tips)-1)
     for k, i in enumerate(tips[:-1]):
         if not traceable[k]:
             gaps.append(None)
@@ -417,18 +423,19 @@ def observe_rgbd_fingers(rgb, pixels, depths, model_camera, rotation, intrinsics
             visible_gap = min_projected
         gap = float(max(sphere_gap, visible_gap))
         if (visible_gap > 0. and reconstructed_gaps is not None and gap > reconstructed_gaps[k]
-                and projected_dist <= 2.*(projected[k]+projected[-1]) and
-                not separation_observed(patches[k], patches[-1], lo+np.asarray(image_origin),
-                                        mask, depth_roi, max(centre_depths[k]+radii[k],
-                                                             centre_depths[-1]+radii[-1]))):
-            gaps.append(None)
-            axial = abs(centre_depths[k]-centre_depths[-1])-radii[k]-radii[-1]
-            bounds.append([float(max(axial, reconstructed_gaps[k])), gap])
-            continue
+                and projected_dist <= 2.*(projected[k]+projected[-1])):
+            slit[k] = separation_observed(
+                patches[k], patches[-1], lo+np.asarray(image_origin), mask, depth_roi,
+                max(centre_depths[k]+radii[k], centre_depths[-1]+radii[-1]))
+            if not slit[k]:
+                gaps.append(None)
+                axial = abs(centre_depths[k]-centre_depths[-1])-radii[k]-radii[-1]
+                bounds.append([float(max(axial, reconstructed_gaps[k])), gap])
+                continue
         gaps.append(gap)
         bounds.append([gap, gap])
     data = dict(points=local.tolist(), gaps_m=gaps, bounds_m=bounds,
-                traceable=traceable.tolist(), colour_reference=colour)
+                traceable=traceable.tolist(), visible_slit=slit, colour_reference=colour)
     if reconstructed_gaps is not None:
         return aperture_bounds(xy, primary, surface, radii, model_depth[0]/focal.mean(),
                                reconstructed_gaps, data, model_depth)
