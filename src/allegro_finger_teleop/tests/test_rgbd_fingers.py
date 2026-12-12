@@ -108,6 +108,23 @@ class PadMeasurementTests(unittest.TestCase):
         xy[12] = xy[8]
         self.assertFalse(identifiable_chains(xy, xy, z, radii)[0])
 
+    def test_distal_joint_can_identify_a_remote_neighbour_without_its_tip_depth(self):
+        _, xy, _, _, _ = capture(.0)
+        xy[5] = xy[9]
+        radii = RADII*740/.6
+        z = np.full(21, .6)
+        z[12] = np.nan
+        second = z.copy()
+        self.assertTrue(identifiable_chains(xy, xy, z, radii, second)[0])
+        second[11] = np.nan
+        self.assertFalse(identifiable_chains(xy, xy, z, radii, second)[0])
+        other = xy.copy()
+        other[11] += [0., 2*radii[1]]
+        self.assertFalse(identifiable_chains(xy, other, z, radii, z)[0])
+        # A knuckle alone cannot identify the finger touching the thumb.
+        z[12], z[8] = .6, np.nan
+        self.assertFalse(identifiable_chains(xy, xy, z, radii, z)[0])
+
     def test_shared_foreground_with_two_projections_still_has_no_upper_bound(self):
         rgb, xy, skin, joints, depth = capture(.012, RADII[0]+RADII[3]+.012)
         data = observe_rgbd_fingers(rgb, xy, skin, joints, np.eye(3), INTRINSICS, RADII,

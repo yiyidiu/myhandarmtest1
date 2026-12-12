@@ -28,10 +28,15 @@ def identifiable_chains(xy, primary, depths, projected, primary_depths=None):
         # Project the shorter displacement on the longer one. The signed
         # result measures separation supported by both landmark estimates.
         a = np.diff(chains[:, 2:], axis=0)
-        b = np.diff(primary[5:].reshape(4, 4, 2)[:, 2:], axis=0)
+        primary_chains = primary[5:].reshape(4, 4, 2)
+        b = np.diff(primary_chains[:, 2:], axis=0)
         length = np.maximum(np.linalg.norm(a, axis=2), np.linalg.norm(b, axis=2))
         contrast = np.sum(a*b, axis=2)/np.maximum(length, 1.e-6)
         apart = np.all(contrast > total[:, None], axis=1)
+        thumb_distance = np.minimum(np.linalg.norm(xy[8::4]-xy[4], axis=1),
+                                    np.linalg.norm(primary[8::4]-primary[4], axis=1))
+        # Include tangency to floating point precision in pixel coordinates.
+        close = thumb_distance <= projected[-1]+widths+1.e-9
         support = np.isfinite(depths[8::4])
         z = np.asarray(primary_depths, dtype=float)
         if z.shape == depths.shape:
@@ -40,12 +45,18 @@ def identifiable_chains(xy, primary, depths, projected, primary_depths=None):
             delta = np.maximum(np.abs(np.rint(primary[8::4])-xy[8::4])-2., 0.)
             same_pad = np.linalg.norm(delta, axis=1) <= widths
             support |= same_pad & np.isfinite(z[8::4])
+            # A distant neighbour may lack tip depth while its last joint
+            # has depth in both tracks. It can disambiguate a supported tip
+            # only when both distal landmarks agree and are well separated
+            # from the other chain. This supplies identity, never aperture.
+            joint = np.isfinite(depths[7::4]) & np.isfinite(z[7::4])
+            agreement = np.linalg.norm(primary_chains[:, 2:]-chains[:, 2:], axis=2)
+            neighbour = joint & (agreement.max(axis=1) <= widths) & ~close
+            resolved |= apart & ((support[:-1] & neighbour[1:]) | (neighbour[:-1] & support[1:]))
         resolved |= apart & support[1:] & support[:-1]
         # A visible root does not separate two superposed fingertip
         # measurements, especially when they share the thumb silhouette.
-        touches = np.linalg.norm(xy[8::4]-xy[4], axis=1) <= projected[-1]+widths
         separate = np.linalg.norm(a[:, 1], axis=1) >= total
-        close = touches | (np.linalg.norm(primary[8::4]-primary[4], axis=1) <= projected[-1]+widths)
         # Remote foreshortened tips can still articulate. Two neighbouring
         # tips competing for the thumb patch require disjoint projections.
         clear = ~(close[:-1] | close[1:])
