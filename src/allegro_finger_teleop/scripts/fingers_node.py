@@ -34,9 +34,6 @@ FIELDS = [PointField(name, offset, kind, 1) for name, offset, kind in (
 
 def publish_joints(publisher, names, q, dt):
     command = JointTrajectory(joint_names=names)
-    # The retargeter has already limited this step to the model speed over dt.
-    # Issue it over that same camera interval so consecutive frames do not
-    # replace commands which were deliberately stretched to 60 ms.
     command.points = [JointTrajectoryPoint(positions=q.tolist(), time_from_start=rospy.Duration(dt))]
     publisher.publish(command)
 
@@ -135,6 +132,7 @@ def main():
         rospy.on_shutdown(lambda: ready_path.unlink(missing_ok=True))
     rospy.loginfo("FR3 和 Allegro 已就绪。请在相机提示可以标定后张开左手按 C，保持两秒。")
     accepted = 0
+    segment = None
     try:
         for packet in frames:
             if rospy.is_shutdown():
@@ -149,7 +147,26 @@ def main():
             if result is None or result.hand is None:
                 rospy.loginfo_throttle(3., "Allegro 保持：%s", stream.reason)
                 continue
-            publish_joints(commands, names, result.hand, result.dt)
+            duration = result.dt
+            if object_pinch is None:
+                issued = rospy.Time.now().to_sec()
+                # The controller linearly interpolates position-only
+                # waypoints. A replacement can arrive before the last
+                # endpoint. Account for that segment and for actual lag
+                # if a safety hold or contact stopped the previous move.
+                feedback = state[0][1]
+                start = feedback
+                if segment is not None:
+                    token, last, origin, end, period = segment
+                    elapsed = issued-last
+                    if token == stream.token and 0. <= elapsed < period:
+                        start = origin+(end-origin)*(elapsed/period)
+                # Leave room for the measured transient of the Gazebo servo.
+                reference_time = np.max(np.abs(result.hand-start)/(.75*model.speed))
+                feedback_time = np.max(np.abs(result.hand-feedback)/model.speed)
+                duration = max(duration, reference_time, feedback_time)
+                segment = stream.token, issued, start, result.hand, duration
+            publish_joints(commands, names, result.hand, duration)
             if object_pinch is not None:
                 object_mode.publish("+".join(PINCH_PARTNERS[i] for i in object_pinch.partners) or "free")
             accepted += 1
