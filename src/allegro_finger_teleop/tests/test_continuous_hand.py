@@ -33,6 +33,96 @@ def closed_hand(thumb):
     return hand
 
 
+class ObliquePinchTests(unittest.TestCase):
+    def setUp(self):
+        ref = human_hand()
+        self.mapping = ContinuousHand(load_robot(), OPEN, ref, observed(ref), contact_travel=.0024)
+
+    @staticmethod
+    def _oblique_pinch(along):
+        hand = long_hand(0, np.radians([60., 63., 20.]))
+        axis = hand[8]-hand[7]
+        normal = unit(np.cross(axis, [0., -1., 0.]))
+        aim_finger(hand, HUMAN[3], hand[7]+along*axis+.009*normal)
+        sample = observed(hand)
+        sample["distal_surface_gaps_m"][0] = 0.
+        sample["rgbd_fingers"]["gaps_m"][0] = 0.
+        sample["rgbd_fingers"]["visible_slit"] = [False]*3
+        sample.update(primary_image_landmarks_px=hand[:, 1:]*750.,
+                      image_landmarks_px=hand[:, 1:]*750.,
+                      primary_surface_depths_m=[.75]*21, surface_depths_m=[.75]*21)
+        return hand, sample
+
+    def test_contact_moves_from_pad_to_side_only_at_the_joint_end(self):
+        q = np.array(OPEN)
+        for along in (.6, .15):
+            hand, sample = self._oblique_pinch(along)
+            for _ in range(24):
+                q = self.mapping.step(hand, sample, q, .05, measured=q)
+            model = self.mapping.model
+            caps, shafts = distances(model, model.forward(q, False))
+            if along == .6:
+                self.assertLessEqual(caps[0], 0.)
+                self.assertGreater(shafts[0], 0.)
+            else:
+                self.assertGreater(caps[0], 0.)
+                self.assertLessEqual(shafts[0], 0.)
+
+    def test_opening_keeps_the_gap_on_the_same_two_pads(self):
+        q = np.array(OPEN)
+        hand, sample = self._oblique_pinch(.6)
+        sample["distal_surface_gaps_m"][0] = .0005
+        for _ in range(24):
+            q = self.mapping.step(hand, sample, q, .05, measured=q)
+        model = self.mapping.model
+        self.assertLessEqual(distances(model, model.forward(q, False))[0][0], 0.)
+        hand, sample = self._oblique_pinch(.15)
+        sample["distal_surface_gaps_m"][0] = .013
+        sample["rgbd_fingers"]["gaps_m"][0] = .013
+        for _ in range(12):
+            q = self.mapping.step(hand, sample, q, .05, measured=q)
+        gap = distances(model, model.forward(q, False))[0][0]
+        self.assertAlmostEqual(gap, .013, delta=.0005)
+
+    def test_distant_false_return_cannot_pull_thumb_or_erase_a_slit(self):
+        hand, sample = self._oblique_pinch(.6)
+        d = sample["rgbd_fingers"]
+        d["gaps_m"][2] = .001
+        _, gaps, tip, missing, known, *_ = self.mapping._inputs(hand, sample, .05)
+        self.assertTrue(tip[0])
+        self.assertTrue(missing[2] and known[2])  # Still articulate, only repel the thumb.
+        self.assertEqual(gaps[2], .001)
+        d["gaps_m"][0] = .001
+        d["visible_slit"][0] = True
+        _, gaps, _, missing, *_ = self.mapping._inputs(hand, sample, .10)
+        self.assertGreaterEqual(gaps[0], .001)
+        self.assertTrue(missing[2])
+        # A new pose without a supported pair must drop this exclusion.
+        opened = human_hand()
+        _, _, _, missing, *_ = self.mapping._inputs(opened, observed(opened), .15)
+        self.assertFalse(missing[2])
+
+    def test_oblique_pinch_may_bridge_only_a_short_loss_of_depth(self):
+        hand, sample = self._oblique_pinch(.6)
+        q = np.array(OPEN)
+        for _ in range(24):
+            q = self.mapping.step(hand, sample, q, .05, measured=q)
+        image = sample["rgbd_fingers"]
+        image["points"] = hand.copy()
+        image["points"][8, 1] += .08
+        sample["image_landmarks_px"][8, 0] += 70.
+        sample["surface_depths_m"] = sample["primary_surface_depths_m"] = [None]*21
+        image["traceable"][0] = False
+        image["gaps_m"][0] = np.nan
+        image["bounds_m"] = [[0., None]]+[[x, x] for x in image["gaps_m"][1:]]
+        model = self.mapping.model
+        q = self.mapping.step(hand, sample, q, .05, measured=q)
+        self.assertLessEqual(distances(model, model.forward(q, False))[0][0], 0.)
+        for _ in range(7):
+            q = self.mapping.step(hand, sample, q, .05, measured=q)
+        self.assertGreater(distances(model, model.forward(q, False))[0][0], 0.)
+
+
 class ContinuousGeometryTests(unittest.TestCase):
     def setUp(self):
         self.model = load_robot()

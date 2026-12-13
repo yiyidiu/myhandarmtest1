@@ -258,6 +258,7 @@ class _View(NamedTuple):
     bounds: np.ndarray
     named: np.ndarray
     slit: np.ndarray
+    pad_pair: Optional[int] = None  # Index in the robot's long-finger channels.
 
 
 class _Fold(NamedTuple):
@@ -579,6 +580,20 @@ class ContinuousHand:
         primary, depth = view.primary_z, view.colour_z
         width = span[source]
         near = shared = empty
+        # An oblique pinch can put the thumb centre behind the midpoint
+        # while the two pads still overlap. Use the same anatomical pair
+        # as the image association, including competition from the little finger.
+        if unique and k in ids:
+            channel = np.flatnonzero(ids == k)[0]
+            joint, end = view.hand[f-1:f+1]
+            axis = end-joint
+            pad = _centre(view.hand[1:5])
+            # The proximal quarter is next to the hinge. Let an intentional
+            # thumb-to-joint contact there use the shaft instead of the pad.
+            forward = (pad-joint) @ axis > .25*(axis @ axis)
+            if (forward and np.linalg.norm(pad-_centre(view.hand[f-3:f+1])) < width
+                    and view.distal[channel] < self.band[channel]):
+                view = view._replace(pad_pair=channel)
 
         # A distant colour reading on a neighbouring finger does not
         # constrain the candidate. Preserve a visible slit and measured
@@ -670,26 +685,34 @@ class ContinuousHand:
                     & labelled & ~slit & (lo > distal) & np.isfinite(hi))
         lo = np.where(conflict, distal, lo)
 
-        # Two rays on a single depth image may hit different layers when
-        # pads overlap. A jump larger than the reported gap makes it a
-        # range, not a hard lower bound. Never start a pinch this way.
+        # Two sampled depths or two projected tip vectors may disagree
+        # on a shared silhouette. While a previously closed pair remains
+        # opposed, use the existing short conflict window for either case.
         prior, self.depth_conflict = self.depth_conflict, None
-        if self.hist and near.any() and "visible_slit" in observation["rgbd_fingers"]:
-            k = near.argmax()  # _overlap returns at most one candidate.
+        k = near.argmax() if near.any() else view.pad_pair
+        if (k is not None and self.hist and not slit[k] and self.last[k] == 0.
+                and "visible_slit" in observation["rgbd_fingers"]):
             digit, thumb = tips[k], tips[-1]
             p = view.primary_z[digit]-view.primary_z[thumb]
             c = view.colour_z[digit]-view.colour_z[thumb]
             radius = self.band[k]
-            if (labelled[k] and not slit[k] and self.last[k] == 0. and lo[k] > 0.
-                    and close[k] < radius+self.band[-1] and distal[k] < radius
-                    and abs(p) < radius <= abs(c) and abs(p-c) > measured[k]):
+            layers = abs(p) < radius <= abs(c) and abs(p-c) > measured[k]
+            shifted = (distal[k] == 0. and np.linalg.norm(a[k]) < radius
+                       and np.linalg.norm(a[k]-b[k]) > radius)
+            ambiguous = (near[k] and labelled[k] and lo[k] > 0. and distal[k] < radius
+                         and close[k] < radius+self.band[-1] and (layers or shifted))
+            lost = (view.pad_pair == k and not np.isfinite(hi[k]) and lo[k] == distal[k] == 0.
+                    and self.articulation is not None and self.articulation[0][k]
+                    and not np.any(measured == 0.))
+            if ambiguous or lost:
                 start = prior[1] if prior is not None and prior[0] == k else stamp
                 self.depth_conflict = k, start
                 lo[k] = 0.
-                # Beyond the existing history, pass the estimate to the
-                # normal median. Uncertainty cannot renew itself.
+                # Missing data cannot renew this window or start a pinch.
                 if start >= self.hist[0][0]:
                     conflict[k] = True
+                    if lost:
+                        hi[k], labelled[k] = 0., True
         return np.where(conflict, np.nan, measured), lo, hi, labelled
 
     def _inputs(self, points, observation, stamp):
@@ -758,9 +781,9 @@ class ContinuousHand:
             recent = list(self.hist)[-3:]
             gap = np.median([v[2] for v in recent], axis=0)
             gap = np.clip(gap, np.minimum(distal, lo), np.maximum(distal, hi))
-            # A newly visible slit cancels any contact travel this frame,
-            # even if the mesh and both preceding samples still report zero.
-            gap = np.where((lo > 0.) & (gap == 0.), lo, gap)
+            # Respect the visible slit even if the median still contains
+            # the preceding contact. Other positive bounds cancel closing travel.
+            gap = np.where((lo > gap) & (slit | (gap == 0.)), lo, gap)
             facing = np.median([v[3] for v in recent], axis=0)
             distal = np.median([v[4] for v in recent], axis=0)
             if self.uses_mesh:
@@ -784,12 +807,33 @@ class ContinuousHand:
                     if np.any(np.all(current[:, :, 3, 2] < current[:, :, 1, 2], axis=1)):
                         fold = self.grasp
                 self.grasp = fold
-        # Select a single receiving surface. Averaging distances to two
-        # distinct solids could require penetration to produce a zero gap.
+        # The mesh measures the whole distal surface when viewed obliquely.
+        # Keep that distance, but select the robot contact surface by pad overlap.
         side = (facing < 0.) & (distal < self.radii) & ~missing
         if self.uses_rgbd:
             side &= ~slit
         gap = np.where(missing, lo, np.where(side, distal, gap))
+        k = view.pad_pair if self.uses_rgbd and self.uses_mesh else None
+        if k is not None and not missing[k] and gap[k] < self.radii[k]:
+            # An observed zero upper bound still holds after choosing the
+            # pad. An oblique mesh estimate must not reopen that pair.
+            if side[k] and hi[k] == 0.:
+                gap[k] = 0.
+            side[k] = False
+            if slit[k] or gap[k] == 0. or distal[k] == 0.:
+                # The current pair has contact evidence or a visible slit.
+                # A different digit outside the attraction span in both
+                # reconstructions and the mesh can only repel the thumb.
+                fingers, thumb = model.tips[:-1], model.tips[-1]
+                primary_span = np.linalg.norm(view.hand[fingers]-view.hand[thumb], axis=1)
+                colour_span = np.linalg.norm(view.colour[fingers]-view.colour[thumb], axis=1)
+                apart = np.minimum(primary_span, colour_span)-self.band[:-1]-self.band[-1]
+                missing |= ((gap < self.radii) & ~slit & (apart >= self.radii)
+                            & (distal >= self.radii))
+        if self.articulation is not None:
+            # Opening a pinch keeps the same two pads facing each other.
+            # A positive separation alone cannot establish side contact.
+            side &= ~(self.articulation[0] & (gap > 0.))
         directions = unit(np.diff(x, axis=1))
         goal = (self.align @ directions[..., None])[..., 0]*self.lengths[..., None]
         thumb = _centre(x[-1])
