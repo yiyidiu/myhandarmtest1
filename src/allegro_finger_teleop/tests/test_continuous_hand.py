@@ -57,6 +57,57 @@ class ContinuousGeometryTests(unittest.TestCase):
                                 np.arange(15).reshape(5, 3), np.repeat(np.eye(5), 3, axis=0), range(5))
         np.testing.assert_allclose(meter.distances(np.vstack(triangles)), [.001, .003, .008, .015])
 
+    def test_rolling_contact_preserves_joint_motion_and_returns(self):
+        mapping = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference),
+                                 contact_travel=.0024)
+        q = np.array(OPEN)
+        shapes = []
+        for amount in (.8, 0., 1., 0.):
+            # Bend both joints while keeping the opposition on the same pads.
+            hand = long_hand(0, np.radians([65.-30.*amount, 35.+50.*amount, 8.+28.*amount]))
+            aim_finger(hand, HUMAN[3], hand[8]-[0., 0., .008])
+            sample = observed(hand)
+            for _ in range(24):
+                q = mapping.step(hand, sample, q, .05, measured=q)
+            gaps = distances(mapping.model, mapping.model.forward(q, False))[0]
+            self.assertLessEqual(gaps[0], 0.)
+            self.assertTrue(np.all(gaps[1:] > 0.))
+            shapes.append(q[2:4])
+        relaxed, bent, returned = shapes[1:]
+        self.assertGreater(bent[0]-relaxed[0], np.radians(35.))
+        self.assertGreater(bent[1], relaxed[1])
+        np.testing.assert_allclose(returned, relaxed, atol=.02)
+
+    def test_depth_disagreement_cannot_latch_or_override_visible_slit(self):
+        mapping = ContinuousHand(self.model, OPEN, self.reference, observed(self.reference))
+        hand = opposition((0,))
+        hand[8, 1] += .012
+        sample = observed(hand)
+        sample.update(primary_image_landmarks_px=hand[:, 1:]*750.,
+                      image_landmarks_px=hand[:, 1:]*750.,
+                      primary_surface_depths_m=[.75]*21, surface_depths_m=[.75]*21)
+        sample["surface_depths_m"][8] += .024
+
+        stamp = 0.
+
+        def target(gap, slit=False):
+            nonlocal stamp
+            stamp += .055
+            data = sample["rgbd_fingers"]
+            data["gaps_m"][0] = gap
+            data["visible_slit"] = [slit, False, False]
+            return mapping._inputs(hand, sample, stamp)[1][0]
+
+        self.assertGreater(target(.004), 0.)
+        target(0.)
+        self.assertEqual(target(0.), 0.)
+        self.assertEqual(target(.004), 0.)
+        self.assertGreaterEqual(target(.001, slit=True), .001)
+        self.assertEqual(target(0.), 0.)
+        for _ in range(7):
+            settled = target(.004)
+        self.assertAlmostEqual(settled, .004)
+
     def test_measured_slit_releases_contact_even_with_closed_mesh_and_rotated_wrist(self):
         def observation(hand, gap=None):
             mesh = surface_observation(hand)["distal_surface_gaps_m"]

@@ -26,6 +26,20 @@ def _normalize(v):
     return length, v/np.maximum(length[..., None], 1.e-10)
 
 
+def _relative_bends(segments, jacobian=None):
+    """Middle and distal angles about the proximal link, for all long fingers."""
+    u, v = segments[:-1, :1], segments[:-1, 1:]
+    sine, axis = _normalize(np.cross(u, v))
+    angle = np.arctan2(sine, np.sum(u*v, axis=2))
+    if jacobian is None:
+        return angle
+    # Project the relative angular velocity onto the bend axis.
+    du = np.cross(axis, u)/np.sum(u*u, axis=2, keepdims=True)
+    dv = np.cross(axis, v)/np.sum(v*v, axis=2, keepdims=True)
+    return angle, (np.einsum("fki,fkij->fkj", dv, jacobian[:-1, 1:])
+                   - np.einsum("fki,fij->fkj", du, jacobian[:-1, 0]))
+
+
 def _hinge_angle(directions):
     a, b = directions[-1, -2:]
     return np.arctan2(np.linalg.norm(np.cross(a, b)), a @ b)
@@ -361,6 +375,8 @@ class ContinuousHand:
         self.palm_weight = self.thumb_lever/self.limit.min()
         self.thumb_gradient = np.eye(model.n)[self.thumb_ip]*self.thumb_lever
         self.start_flexion = _hinge_angle(self.human_bones)
+        self.articulation = None  # active pairs, initial bends, peak share
+        self.depth_conflict = None  # digit, first inconsistent sample
         self.regularizers = np.vstack((np.diag(self.levers), np.diag(self.rounding)))
 
     def _pairs(self, value, *, missing=False):
@@ -613,7 +629,7 @@ class ContinuousHand:
             self.patch = _Patch(k, source, j, offsets, stamp)
         return view, near, shared, empty
 
-    def _aperture(self, view, observation, near, shared, depth_contact):
+    def _aperture(self, view, observation, near, shared, depth_contact, stamp):
         human, photo, distal = view.hand, view.colour, view.distal
         measured, bounds, labelled, slit = view.measured, view.bounds, view.named, view.slit
         lo, upper = bounds.T
@@ -652,7 +668,29 @@ class ContinuousHand:
         span = np.linalg.norm(human[tips[:-1]]-human[tips[:-1]-1], axis=1)
         conflict = ((_dot(a, b) < 0.) & (np.linalg.norm(a-b, axis=1) > span)
                     & labelled & ~slit & (lo > distal) & np.isfinite(hi))
-        return np.where(conflict, np.nan, measured), np.where(conflict, distal, lo), hi, labelled
+        lo = np.where(conflict, distal, lo)
+
+        # Two rays on a single depth image may hit different layers when
+        # pads overlap. A jump larger than the reported gap makes it a
+        # range, not a hard lower bound. Never start a pinch this way.
+        prior, self.depth_conflict = self.depth_conflict, None
+        if self.hist and near.any() and "visible_slit" in observation["rgbd_fingers"]:
+            k = near.argmax()  # _overlap returns at most one candidate.
+            digit, thumb = tips[k], tips[-1]
+            p = view.primary_z[digit]-view.primary_z[thumb]
+            c = view.colour_z[digit]-view.colour_z[thumb]
+            radius = self.band[k]
+            if (labelled[k] and not slit[k] and self.last[k] == 0. and lo[k] > 0.
+                    and close[k] < radius+self.band[-1] and distal[k] < radius
+                    and abs(p) < radius <= abs(c) and abs(p-c) > measured[k]):
+                start = prior[1] if prior is not None and prior[0] == k else stamp
+                self.depth_conflict = k, start
+                lo[k] = 0.
+                # Beyond the existing history, pass the estimate to the
+                # normal median. Uncertainty cannot renew itself.
+                if start >= self.hist[0][0]:
+                    conflict[k] = True
+        return np.where(conflict, np.nan, measured), lo, hi, labelled
 
     def _inputs(self, points, observation, stamp):
         model = self.model
@@ -678,7 +716,7 @@ class ContinuousHand:
                 view, near, shared, depth_contact = self._overlap(view, observation, stamp)
                 human, points, distal, slit = view.hand, view.colour, view.distal, view.slit
                 primary, depth = view.primary_z, view.colour_z
-                aperture, lo, hi, known = self._aperture(view, observation, near, shared, depth_contact)
+                aperture, lo, hi, known = self._aperture(view, observation, near, shared, depth_contact, stamp)
                 human = self.palm.register(human)[0] @ self.basis
             else:
                 lo, hi = bounds.T
@@ -778,6 +816,41 @@ class ContinuousHand:
         unseen = ~np.r_[known, known.any()]
         goal[unseen] = self.rest[unseen]
         return goal, target, 1.-side, missing, known, directions, approach, fold
+
+    def _pinch_bend(self, directions, target, tip, missing, feedback):
+        """Track the bend of a pinching digit within the same IK objective."""
+        prior, self.articulation = self.articulation, None
+        if feedback is None or not (self.uses_mesh and self.uses_rgbd):
+            return None
+        # Feedback samples can alternate across tangency. The existing
+        # servo travel bounds when to remember the starting pose. This
+        # does not change the target, pressure or collision criterion.
+        held = (target == 0.) & (feedback[0] <= self.contact_travel)
+        if prior is not None:
+            held |= prior[0] & (target < self.radii)
+        held &= (tip != 0.) & ~missing
+        if not held.any():
+            return None
+
+        angles = _relative_bends(directions)
+        origin = angles if prior is None else np.where((held & prior[0])[:, None], prior[1], angles)
+        # Compare link sweeps at fixed knuckle orientation. Ramp from
+        # the sum of squared pad radii to the squared pair span. This
+        # scale only affects posture, never the requested gap.
+        sweep = 2.*self.lengths[:-1, 1:]*np.sin(.5*(angles-origin))
+        radii = self.model.pad_radii
+        floor = radii[:-1]**2 + radii[-1]**2
+        share = np.clip((_dot(sweep, sweep)-floor)/(self.radii**2-floor), 0., 1.)
+        share *= (target == 0.)
+        if prior is not None:
+            # Keep the same coordinate frame when the finger bends back.
+            share = np.maximum(share, prior[2]*held)
+        self.articulation = held, origin, share
+        if not share.any():
+            return None
+        # Release the distance immediately. Fade posture through the opening
+        # so a small positive gap does not reset the whole finger.
+        return angles, (share*np.maximum(0., 1.-target/self.radii))[:, None]
 
     def _correction(self, feedback, target, tip, missing, dt):
         if feedback is not None and self.feedback is not None:
@@ -911,9 +984,11 @@ class ContinuousHand:
             self.seating = None
             self.feedback = None
             self.last = self.start.copy()
+            self.articulation = None
         goal, target, tip, missing, known, directions, approach, fold = self._inputs(points, observation, stamp)
         self.last_time = stamp
         if fold is not None and fold.inside is None:
+            self.articulation = None
             return previous.copy()
         fk = model.forward(previous, False)
         cap, shell = distances(model, fk)
@@ -931,6 +1006,7 @@ class ContinuousHand:
             missing.fill(True)
             tip.fill(1.)
             target.fill(0.)
+        bend = self._pinch_bend(directions, target, tip, missing, feedback)
         correction = self._correction(feedback, target, tip, missing, dt)
         travel = model.speed*dt
         if self.seating is not None:
@@ -1054,6 +1130,14 @@ class ContinuousHand:
         planes = None
         if self.uses_rgbd:
             planes = self.cover.separating_planes(actual_fk, (closing is None) & (target >= r))
+        posture = posture[:, None]
+        if bend is not None:
+            bend_goal, share = bend
+            # The same angular lever as the opposing normals. Trade the
+            # two absolute directions for relative bends in this one solve.
+            bend_weight = share*facing_weight*reach[:, None]
+            posture = np.repeat(posture, 3, axis=1)
+            posture[:-1, 1:] *= 1.-share
         cached = None
 
         def evaluate(x):
@@ -1067,10 +1151,12 @@ class ContinuousHand:
             err = tip*pad_gap+(1.-tip)*body_gap+correction-target
             weight = np.where(missing & (err >= 0.), 0., accuracy)
             derivative = tip[:, None]*jc+(1.-tip[:, None])*js
-            shape = np.diff(np.concatenate([bones, pad[:, None]], axis=1), axis=1)-goal
+            segments = np.diff(np.concatenate([bones, pad[:, None]], axis=1), axis=1)
             jshape = np.diff(np.concatenate([jb, jp[:, None]], axis=1), axis=1)
-            shape *= posture[:, None, None]
-            jshape *= posture[:, None, None, None]
+            shape = (segments-goal)*posture[..., None]
+            if bend is not None:
+                angles, jangles = _relative_bends(segments, jshape)
+            jshape *= posture[..., None, None]
             sep = pad[-1]-pad[:-1]
             jsep = jp[-1]-jp[:-1]
             # Oppose the working faces at a fingertip approach.
@@ -1093,6 +1179,9 @@ class ContinuousHand:
                         (facing_weight[..., None]*jt).reshape(-1, model.n), self.regularizers, 25.*slope,
                         (side_weight[..., None]*side_jac).reshape(-1, model.n),
                         excluded[:, None]*jc]
+            if bend is not None:
+                residual.append((bend_weight*(angles-bend_goal)).ravel())
+                jacobian.append((bend_weight[..., None]*jangles).reshape(-1, model.n))
             if model.solids is not None:
                 # Pad travel is reserved for intended surfaces. Never spend
                 # it by driving one rigid distal housing through another.
