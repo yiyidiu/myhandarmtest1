@@ -1,18 +1,23 @@
 # Franka FR3 ＋ Allegro 四指左手遥操作
 
-本工作树是 12 月 12 日的手指映射实验版。张手按 C 后，Franka 跟随腕姿，Allegro 在掌部坐标系内跟随指骨、指腹间隙与拇指靠近方向。仿真默认录制。参见[映射方法、限制与五指手接入](docs/palm-surface-retargeting.md)和[上一版录像诊断](docs/rgbd-fingers-2038.md)。
+**2026 年 12 月 15 日固定版**　[下载工程及校验文件](https://github.com/yiyidiu/myhandarmtest1/releases/tag/fr3-allegro-teleop-v2026.12.15) · [指骨映射与接触处理](docs/palm-surface-retargeting.md) · [版本记录](VERSION.md)
 
-在已配置的本机运行相机、Gazebo 并录制视频。
+本版保留 12 月 13 日实时录制使用的 [8ec44fb](https://github.com/yiyidiu/myhandarmtest1/commit/8ec44fb1fb16894eaf2fbcb4f1b28e14ba6ed099) 的运行代码、模型和参数。张手按 C 标定后，FR3 跟随腕部运动，Allegro 根据相对手掌的三段指骨方向求解关节角。捏合时还考虑两指表面的间隙和朝向，接触后继续弯指时会跟随中段、末段相对近段的弯曲。握拳时区分拇指内扣与外扣。
+
+可直接下载发布包并解压，也可以用 Git 取得这个固定版本。
 
 ```bash
-fr3-continuous
+git clone --depth 1 --branch fr3-allegro-teleop-v2026.12.15 https://github.com/yiyidiu/myhandarmtest1.git fr3-allegro-teleop-20261215
+cd fr3-allegro-teleop-20261215
 ```
+
+下文命令均在工程根目录执行。原电脑的 `fr3-continuous` 是指向开发目录的快捷命令。要运行本次下载的版本，请使用当前目录下的 `./run.sh`。实时模式默认录制，只做实时遥操作可使用 `./run.sh --no-recording`。
 
 ## 在新电脑上运行
 
 适用环境为 **Ubuntu 20.04 x86_64**。实时模式使用 D455、USB 3、X11 桌面及支持 CUDA 11.8 的 NVIDIA 驱动，本版在 RTX 2060 上验证。首次使用需要联网和安装 Ubuntu 软件包的权限，建议为工程、依赖、编译与缓存预留至少 45 GB，实验录制另计。后续普通启动使用本地已准备好的环境。
 
-在本工作树根目录执行下列命令。该开发版源自 [12 月 8 日 Franka 固定版](https://github.com/yiyidiu/myhandarmtest1/tree/fr3-allegro-teleop-v2026.12.08)。
+本版源自 [12 月 8 日 Franka 固定版](https://github.com/yiyidiu/myhandarmtest1/tree/fr3-allegro-teleop-v2026.12.08)。
 
 **先看仿真。** 无需相机、显卡推理环境或 MANO。以下命令自动安装所需系统软件、编译模型与插件，再用归档腕部和手指数据驱动完整控制链。
 

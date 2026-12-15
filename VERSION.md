@@ -1,3 +1,13 @@
+# 2026-12-15 · FR3 与 Allegro 三段指骨映射固定版
+
+标签 `fr3-allegro-teleop-v2026.12.15`。运行代码与 2026 年 12 月 13 日的实时录制提交 `8ec44fb1fb16894eaf2fbcb4f1b28e14ba6ed099` 一致。发布时只更新首页、版本说明和 `reproduction/fr3/baseline.sha256` 校验清单。
+
+- [连续手指映射](src/allegro_finger_teleop/scripts/continuous_hand.py) 根据标定后的掌内三段指骨方向生成目标，同时处理捏合、保持接触时继续屈伸、松开和握拳时的拇指位置。
+- [同帧彩色与深度观测](perception_hamer/src/rgbd_fingers.py) 提供人手开口与指端观测。[机械手表面模型](src/allegro_finger_teleop/scripts/surface_model.py)和[表面间距计算](src/allegro_finger_teleop/src/pad_distance.cpp)提供机械手一侧的几何信息。
+- 实时默认使用腕部控制点和连续手指映射。归档回放的观测内容随数据文件而异。当前固定版面向 Allegro 四指左手，未实现任意指骨段数的自动适配。参见[实现和限制](docs/palm-surface-retargeting.md)。
+
+以下为历史版本记录。
+
 # 2026-12-11 晚 · 同帧彩色、深度与四指连续映射
 
 修正 20:38 录像中持续抖动、正面和偏航捏合留缝、握拳拇指末节过度弯曲。可辨别的指根使用固定的同名指配对，完全重叠时暂缓相关手指。运行命令为 `fr3-continuous`。[测量方式、原录像对照和未解决的遮挡范围](docs/rgbd-fingers-2038.md)
