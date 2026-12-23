@@ -1,0 +1,52 @@
+<launch>
+  <arg name="world_name" default="$(env US_WORLD)"/>
+  <arg name="gui" default="true"/>
+
+  <arg name="finger_mode" default="true"/>
+  <param name="/fr3_allegro/fingers_active" value="$(arg finger_mode)"/>
+  <param name="/fr3_allegro/ready" value="false"/>
+  <param name="/fr3_allegro/homing_error" type="str" value=""/>
+  <!-- Palm +X (grasp side) points down and palm +Z (toward the middle finger) points forward. -->
+  <arg name="ready_degrees" default="-60.6828034 -63.2728348 53.1407305 -146.9407516 142.7943993 145.0 126.5110376"/>
+  <arg name="ready_j1" value="$(eval radians(float(arg('ready_degrees').split()[0])))"/>
+  <arg name="ready_j2" value="$(eval radians(float(arg('ready_degrees').split()[1])))"/>
+  <arg name="ready_j3" value="$(eval radians(float(arg('ready_degrees').split()[2])))"/>
+  <arg name="ready_j4" value="$(eval radians(float(arg('ready_degrees').split()[3])))"/>
+  <arg name="ready_j5" value="$(eval radians(float(arg('ready_degrees').split()[4])))"/>
+  <arg name="ready_j6" value="$(eval radians(float(arg('ready_degrees').split()[5])))"/>
+  <arg name="ready_j7" value="$(eval radians(float(arg('ready_degrees').split()[6])))"/>
+  <param name="/robot_description" command="rosrun allegro_finger_teleop allegro_v4_limits.py '$(find allegro_finger_teleop)/launch/contact_hand.urdf.xacro' --control-point wrist"/>
+  <param name="/robot_description_semantic" command="$(find allegro_finger_teleop)/scripts/fr3_semantic.py $(find fr3_allegro_sim)/urdf/fr3_allegro_left.urdf"/>
+  <rosparam file="$(find allegro_finger_teleop)/config/fr3_whole_wrist.yaml"/>
+  <group>
+    <env name="HOME" value="$(env TELEOP_PROJECT)/.runtime/gazebo-home"/>
+  <include file="$(find gazebo_ros)/launch/empty_world.launch">
+    <arg name="world_name" value="$(arg world_name)"/>
+    <arg name="gui" value="$(arg gui)"/>
+    <arg name="gui_required" value="$(arg gui)"/>
+    <arg name="server_required" value="true"/>
+    <!-- The fastest external reference runs at 250 Hz. Publish two clock
+         samples per period; physics and the joint controllers keep their own step. -->
+    <arg name="use_clock_frequency" value="$(arg finger_mode)"/>
+    <arg name="pub_clock_frequency" value="500"/>
+    <arg name="paused" value="true"/>
+  </include>
+  </group>
+  <node pkg="gazebo_ros" type="spawn_model" name="spawn_fr3_allegro" output="screen"
+        args="-urdf -model fr3_allegro -param /robot_description -unpause
+              -J fr3_joint1 $(arg ready_j1) -J fr3_joint2 $(arg ready_j2) -J fr3_joint3 $(arg ready_j3)
+              -J fr3_joint4 $(arg ready_j4) -J fr3_joint5 $(arg ready_j5) -J fr3_joint6 $(arg ready_j6)
+              -J fr3_joint7 $(arg ready_j7)
+              -J algr_lh_th_cmc 0.53"/>
+  <group ns="fr3_allegro">
+    <rosparam param="ready_arm" subst_value="true">[$(arg ready_j1), $(arg ready_j2), $(arg ready_j3), $(arg ready_j4), $(arg ready_j5), $(arg ready_j6), $(arg ready_j7)]</rosparam>
+    <rosparam file="$(find fr3_allegro_sim)/config/controllers.yaml"/>
+    <node name="state_publisher" pkg="robot_state_publisher" type="robot_state_publisher">
+      <param name="publish_frequency" value="60"/>
+    </node>
+    <rosparam file="$(find allegro_finger_teleop)/config/hand.yaml" ns="structure"/>
+    <node name="home" pkg="arm_hand_teleop" type="home.py" output="screen">
+      <param name="prepare_scene" value="true"/>
+    </node>
+  </group>
+</launch>

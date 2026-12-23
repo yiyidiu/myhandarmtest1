@@ -1,0 +1,33 @@
+<launch>
+  <arg name="gui" default="true"/>
+  <arg name="prepare_scene" default="true"/>
+  <param name="/ur10e_shadow/ready" value="false"/>
+  <param name="/ur10e_shadow/homing_error" type="str" value=""/>
+  <param name="/robot_description_semantic" textfile="$(find ur10e_shadow)/config/ur10e_shadow.srdf"/>
+  <rosparam file="$(find ur10e_shadow)/config/whole_wrist.yaml"/>
+  <param name="/robot_description" textfile="$(find ur10e_shadow)/urdf/ur10e_shadow.urdf"/>
+  <group>
+    <env name="HOME" value="$(env TELEOP_PROJECT)/.runtime/gazebo-home"/>
+    <include file="$(find gazebo_ros)/launch/empty_world.launch">
+      <arg name="world_name" value="$(eval optenv('US_WORLD', find('ur10e_shadow') + '/worlds/handarm_motion_only.world'))"/>
+      <arg name="gui" value="$(arg gui)"/>
+      <arg name="gui_required" value="$(arg gui)"/>
+      <arg name="server_required" value="true"/>
+      <arg name="use_clock_frequency" value="true"/>
+      <arg name="pub_clock_frequency" value="500"/>
+      <arg name="paused" value="true"/>
+    </include>
+  </group>
+  <node pkg="gazebo_ros" type="spawn_model" name="spawn_ur10e_shadow" output="screen"
+        args="-urdf -model ur10e_shadow -param /robot_description -unpause -J la_shoulder_pan_joint -0.4314488818 -J la_shoulder_lift_joint -1.8047123345 -J la_elbow_joint 2.2314453366 -J la_wrist_1_joint 2.7148596515 -J la_wrist_2_joint -1.139347445 -J la_wrist_3_joint 0.0 -J lh_WRJ2 0.0 -J lh_WRJ1 0.0 -J lh_THJ1 0.0837 -J lh_THJ2 0.2629 -J lh_THJ3 -0.0944 -J lh_THJ4 0.03 -J lh_THJ5 0.1794"/>
+  <group ns="ur10e_shadow">
+    <rosparam file="$(find ur10e_shadow)/config/controllers.yaml"/>
+    <node name="state_publisher" pkg="robot_state_publisher" type="robot_state_publisher">
+      <param name="publish_frequency" value="60"/>
+    </node>
+    <rosparam file="$(find ur10e_shadow)/config/hand.yaml" ns="structure"/>
+    <node name="home" pkg="arm_hand_teleop" type="home.py" output="screen">
+      <param name="prepare_scene" value="$(arg prepare_scene)"/>
+    </node>
+  </group>
+</launch>

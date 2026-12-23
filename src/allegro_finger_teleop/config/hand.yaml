@@ -1,0 +1,45 @@
+# Human tip IDs, surfaces in distal-link coordinates (m), controller coordinates.
+robot_name: fr3_allegro
+palm: algr_lh_palm
+digits:
+- link: algr_lh_if_ds
+  tip: 8
+- link: algr_lh_mf_ds
+  tip: 12
+- link: algr_lh_rf_ds
+  tip: 16
+- link: algr_lh_th_ds
+  tip: 4
+flexion_only:
+- algr_lh_if_mcp
+- algr_lh_if_pip
+- algr_lh_if_dip
+- algr_lh_mf_mcp
+- algr_lh_mf_pip
+- algr_lh_mf_dip
+- algr_lh_rf_mcp
+- algr_lh_rf_pip
+- algr_lh_rf_dip
+- algr_lh_th_mcp
+- algr_lh_th_ipl
+coupled: {}
+guard_housings: true
+# Gazebo actuator torque cap (N m), also bounded by URDF effort.
+effort_limit_nm:
+  algr_lh_if_axl: 0.7
+  algr_lh_if_mcp: 0.7
+  algr_lh_if_pip: 0.7
+  algr_lh_if_dip: 0.7
+  algr_lh_mf_axl: 0.7
+  algr_lh_mf_mcp: 0.7
+  algr_lh_mf_pip: 0.7
+  algr_lh_mf_dip: 0.7
+  algr_lh_rf_axl: 0.7
+  algr_lh_rf_mcp: 0.7
+  algr_lh_rf_pip: 0.7
+  algr_lh_rf_dip: 0.7
+  algr_lh_th_cmc: 0.7
+  algr_lh_th_axl: 0.7
+  algr_lh_th_mcp: 0.7
+  algr_lh_th_ipl: 0.7
+tendon_count: 0

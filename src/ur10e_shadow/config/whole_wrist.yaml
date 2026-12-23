@@ -1,0 +1,247 @@
+# Kinematic and motion envelopes of the installed Gazebo model.
+# Six updates. A 16 ms segment expired during an 18 ms command gap.
+arm_trajectory_period_s: 0.024
+servo_server:
+  lower_singularity_threshold: 40.0
+  hard_stop_singularity_threshold: 80.0
+  joint_limit_margin: 0.04
+six_dof_trend:
+  translation_error_gain_per_s: 8.0
+  rotation_error_gain_per_s: 8.0
+  maximum_linear_speed_norm_mps: 0.45
+  maximum_linear_velocity_mps: 0.45
+  maximum_angular_speed_norm_radps: 3.0
+  maximum_angular_velocity_radps: 3.0
+moveit_servo_output_adapter:
+  maximum_linear_velocity_mps: 0.45
+  maximum_angular_velocity_radps: 3.0
+  maximum_linear_acceleration_mps2: 2.25
+  maximum_angular_acceleration_radps2: 15.0
+robot_description_kinematics:
+  ur_shadow_arm:
+    kinematics_solver: trac_ik_kinematics_plugin/TRAC_IKKinematicsPlugin
+    kinematics_solver_timeout: 0.02
+    solve_type: Speed
+shared_teleop:
+  assistance:
+    move_group: ur_shadow_arm
+  control:
+    articulation_hold_topic: /ur10e_shadow/stationary_wrist_sample
+    constrained_velocity_projection: true
+    joint_velocity_solver: qp
+    position_accommodation_m: 0.0
+    target_ik_group: ur_shadow_arm
+    arm_joints:
+    - la_shoulder_pan_joint
+    - la_shoulder_lift_joint
+    - la_elbow_joint
+    - la_wrist_1_joint
+    - la_wrist_2_joint
+    - la_wrist_3_joint
+    - lh_WRJ2
+    - lh_WRJ1
+  workspace:
+    minimum_base_m:
+    - -1.4
+    - -1.4
+    - -1.1
+    maximum_base_m:
+    - 1.4
+    - 1.4
+    - 1.8
+hamer_input_adapter:
+  articulation_hold_topic: /ur10e_shadow/stationary_wrist_sample
+  packet_topic: /ur10e_shadow/camera_packet
+full_robot_self_collision_guard:
+  arm_group: ur_shadow_arm
+  maximum_linear_speed_norm_mps: 0.45
+  maximum_angular_speed_norm_radps: 3.0
+  joint_state_topic: /ur10e_shadow/joint_states
+  arm_joint_names:
+  - la_shoulder_pan_joint
+  - la_shoulder_lift_joint
+  - la_elbow_joint
+  - la_wrist_1_joint
+  - la_wrist_2_joint
+  - la_wrist_3_joint
+  - lh_WRJ2
+  - lh_WRJ1
+  simulated_arm_stop_deflection_rad: 0.0001
+  redundant_joint_centering_rad_s: 0.75
+  required_joint_names:
+  - la_shoulder_pan_joint
+  - la_shoulder_lift_joint
+  - la_elbow_joint
+  - la_wrist_1_joint
+  - la_wrist_2_joint
+  - la_wrist_3_joint
+  - lh_WRJ2
+  - lh_WRJ1
+  - lh_FFJ4
+  - lh_FFJ3
+  - lh_FFJ2
+  - lh_FFJ1
+  - lh_MFJ4
+  - lh_MFJ3
+  - lh_MFJ2
+  - lh_MFJ1
+  - lh_RFJ4
+  - lh_RFJ3
+  - lh_RFJ2
+  - lh_RFJ1
+  - lh_LFJ5
+  - lh_LFJ4
+  - lh_LFJ3
+  - lh_LFJ2
+  - lh_LFJ1
+  - lh_THJ5
+  - lh_THJ4
+  - lh_THJ3
+  - lh_THJ2
+  - lh_THJ1
+  reserve_hardware_stopping_distance: true
+  verify_self_detour_constraint: true
+  use_abb_visual_palm: false
+  maximum_grasp_overlap_m: 0.0002
+  grasp_contact_links:
+  - lh_ffproximal
+  - lh_ffmiddle
+  - lh_ffdistal
+  - lh_mfproximal
+  - lh_mfmiddle
+  - lh_mfdistal
+  - lh_rfproximal
+  - lh_rfmiddle
+  - lh_rfdistal
+  - lh_lfproximal
+  - lh_lfmiddle
+  - lh_lfdistal
+  - lh_thproximal
+  - lh_thmiddle
+  - lh_thdistal
+  hand_reference_joint_names:
+  - lh_FFJ4
+  - lh_FFJ3
+  - lh_FFJ2
+  - lh_FFJ1
+  - lh_MFJ4
+  - lh_MFJ3
+  - lh_MFJ2
+  - lh_MFJ1
+  - lh_RFJ4
+  - lh_RFJ3
+  - lh_RFJ2
+  - lh_RFJ1
+  - lh_LFJ5
+  - lh_LFJ4
+  - lh_LFJ3
+  - lh_LFJ2
+  - lh_LFJ1
+  - lh_THJ5
+  - lh_THJ4
+  - lh_THJ3
+  - lh_THJ2
+  - lh_THJ1
+  initial_hand_reference:
+  - 0.0
+  - 0.0
+  - 0.005
+  - 0.005
+  - 0.0
+  - 0.0
+  - 0.005
+  - 0.005
+  - 0.0
+  - 0.0
+  - 0.005
+  - 0.005
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.005
+  - 0.005
+  - 0.1794
+  - 0.03
+  - -0.0944
+  - 0.2629
+  - 0.0837
+  hand_command_topic: /ur10e_shadow/hand_controller/command
+  joint_housing:
+  - lh_forearm
+  - lh_palm
+  palm_link: lh_palm
+  digit_tips:
+  - lh_ffdistal
+  - lh_mfdistal
+  - lh_rfdistal
+  - lh_lfdistal
+  - lh_thdistal
+  palm_margin_links:
+  - lh_ffmiddle
+  - lh_mfmiddle
+  - lh_rfmiddle
+  - lh_lfmiddle
+  - lh_thmiddle
+  - lh_thhub
+  - lh_ffdistal
+  - lh_mfdistal
+  - lh_rfdistal
+  - lh_lfdistal
+  - lh_thdistal
+egm_position_reference_adapter:
+  arm_joints:
+  - la_shoulder_pan_joint
+  - la_shoulder_lift_joint
+  - la_elbow_joint
+  - la_wrist_1_joint
+  - la_wrist_2_joint
+  - la_wrist_3_joint
+  - lh_WRJ2
+  - lh_WRJ1
+  initial_reference_param: /ur10e_shadow/ready_arm
+  lower_limits:
+  - -6.283185307179586
+  - -6.283185307179586
+  - -3.141592653589793
+  - -6.283185307179586
+  - -6.283185307179586
+  - -6.283185307179586
+  - -0.5235987755982988
+  - -0.6981317007977318
+  upper_limits:
+  - 6.283185307179586
+  - 6.283185307179586
+  - 3.141592653589793
+  - 6.283185307179586
+  - 6.283185307179586
+  - 6.283185307179586
+  - 0.17453292519943295
+  - 0.4886921905584123
+  maximum_velocity:
+  - 2.0943951023931953
+  - 2.0943951023931953
+  - 3.141592653589793
+  - 3.141592653589793
+  - 3.141592653589793
+  - 3.141592653589793
+  - 2.0
+  - 2.0
+  maximum_acceleration:
+  - 7.0
+  - 7.0
+  - 7.0
+  - 10.0
+  - 12.0
+  - 14.0
+  - 12.0
+  - 12.0
+  maximum_following_error_rad:
+  - 0.02
+  - 0.02
+  - 0.02
+  - 0.03
+  - 0.03
+  - 0.04
+  - 0.04
+  - 0.04
+  joint_limit_margin_rad: 0.04

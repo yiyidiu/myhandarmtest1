@@ -1,0 +1,51 @@
+<launch>
+  <arg name="record_session" default="$(optenv US_RECORDING_DIRECTORY)"/>
+  <arg name="camera_ready_file" default="$(optenv XDG_RUNTIME_DIR /tmp)/$(anon teleop_camera_ready)"/>
+  <arg name="gui" default="true"/>
+  <arg name="source" default="live" doc="live, replay, or external loopback input"/>
+  <arg name="port" default="5231"/>
+  <arg name="follow_wrist" default="true"/>
+  <arg name="recording" default=""/>
+  <arg name="shared_digits" default="false"/>
+  <node if="$(eval bool(arg('record_session')))" name="experiment_bag" launch-prefix="$(optenv US_RECORD_PREFIX)" pkg="rosbag" type="record" required="true"
+        args="--buffsize=64 --lz4 -O '$(arg record_session)/robot.bag' /clock /tf /tf_static $(env TELEOP_NAMESPACE)/camera_packet /shared_teleop/hamer_pose /shared_teleop/robot_zero_pose /shared_teleop/pose_target /shared_teleop/trend_diagnostics /shared_teleop/shaped_command /shared_teleop/geometrically_limited_command /shared_teleop/geometric_filter_diagnostics /shared_teleop/output_diagnostics /egm_position_reference/command_state /egm_position_reference/diagnostics /full_robot_self_collision_guard/diagnostic /full_robot_self_collision_guard/safe /shared_teleop/emergency_stop /full_robot_self_collision_guard/hand_diagnostic /full_robot_self_collision_guard/requested_hand_command $(env TELEOP_NAMESPACE)/joint_states $(env TELEOP_NAMESPACE)/arm_controller/command $(env TELEOP_NAMESPACE)/hand_controller/command $(env TELEOP_NAMESPACE)/human_wrist/landmarks $(env TELEOP_NAMESPACE)/palm_target $(env TELEOP_NAMESPACE)/hand_gesture $(env TELEOP_NAMESPACE)/mapping_state $(env TELEOP_NAMESPACE)/thumb_contacts /shared_teleop/raw_hand_command /shared_teleop/assisted_command /shared_teleop/safe_twist /shared_teleop/assist_diagnostics /full_robot_self_collision_guard/command_diagnostic /full_robot_self_collision_guard/command_safe /egm_position_reference/collision_checked_joint_velocity"/>
+  <param name="$(env TELEOP_NAMESPACE)/fingers_ready" value="false"/>
+  <param name="$(env TELEOP_NAMESPACE)/replay_complete" value="false"/>
+  <include file="$(find arm_hand_teleop)/launch/whole_wrist.launch">
+    <arg name="gui" value="$(arg gui)"/>
+    <arg name="follow_wrist" value="$(arg follow_wrist)"/>
+    <arg name="port" value="$(arg port)"/>
+  </include>
+  <node unless="$(arg follow_wrist)" pkg="handarm_moveit_demo" type="hamer_input_adapter.py" name="hamer_input_adapter" output="log">
+    <param name="port" value="$(arg port)"/><param name="packet_topic" value="$(env TELEOP_NAMESPACE)/camera_packet"/>
+    <param name="maximum_pipeline_latency_s" value="0.25"/>
+  </node>
+  <node pkg="handarm_moveit_demo" type="live_teleop_terminal_monitor.py" name="live_teleop_terminal_monitor" output="screen">
+    <param name="feedback_file" value="$(optenv TELEOP_ROBOT_FEEDBACK_FILE)"/>
+    <param name="record_trace" value="$(eval bool(optenv('US_RECORDING_DIRECTORY', '')))"/>
+    <param name="fingers_only" value="$(eval not arg('follow_wrist'))"/>
+    <param name="thumb_contact_topic" value="$(env TELEOP_NAMESPACE)/thumb_contacts"/>
+    <param name="gesture_topic" value="$(env TELEOP_NAMESPACE)/hand_gesture"/>
+    <remap from="/joint_states" to="$(env TELEOP_NAMESPACE)/joint_states"/>
+  </node>
+  <!-- Share the reserved control CPU set rather than competing with the GUI and camera sidecar. -->
+  <node pkg="arm_hand_teleop" type="fingers_node.py" name="common_fingers" output="screen" required="true"
+        launch-prefix="$(optenv TELEOP_CONTROL_LAUNCH_PREFIX)">
+    <param name="source" value="$(arg source)"/>
+    <param name="port" value="$(arg port)" type="int"/>
+    <param name="recording" type="str" value="$(arg recording)"/>
+    <param name="follow_wrist" value="$(arg follow_wrist)"/>
+    <param name="shared_digits" value="$(arg shared_digits)"/>
+    <param if="$(eval arg('source') == 'live')" name="camera_ready_file" value="$(arg camera_ready_file)"/>
+    <env name="OPENBLAS_NUM_THREADS" value="1"/>
+  </node>
+  <node if="$(eval arg('source') == 'replay')" pkg="arm_hand_teleop" type="replay_camera.py" name="replay_camera" output="screen" required="true">
+    <param name="recording" type="str" value="$(arg recording)"/><param name="port" value="$(arg port)"/><param name="follow_wrist" value="$(arg follow_wrist)"/>
+  </node>
+  <node if="$(eval arg('source') == 'live')" pkg="arm_hand_teleop" type="fingers_camera.sh"
+        name="common_camera" args="$(arg port)" output="screen" required="true">
+    <env name="US_CAMERA_READY_FILE" value="$(arg camera_ready_file)"/>
+  </node>
+  <node if="$(eval arg('gui') and arg('source') == 'live')" pkg="arm_hand_teleop"
+        type="show_camera_at_startup.py" name="preview_window" output="log"/>
+</launch>

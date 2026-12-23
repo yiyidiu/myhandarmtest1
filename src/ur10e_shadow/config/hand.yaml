@@ -1,0 +1,148 @@
+# Human tip IDs, surfaces in distal-link coordinates (m), controller coordinates.
+robot_name: ur10e_shadow
+palm: lh_palm
+digits:
+- link: lh_ffdistal
+  tip: 8
+  surface: collision_mesh
+  normal:
+  - 0.0
+  - -1.0
+  - 1.0
+  shell:
+  - - 0.0
+    - 0.0
+    - 0.012
+  - - 0.007
+    - 0.007
+    - 0.007
+  pad:
+  - - 0.0
+    - 0.00307
+    - 0.02412
+  - 0.00881
+- link: lh_mfdistal
+  tip: 12
+  surface: collision_mesh
+  normal:
+  - 0.0
+  - -1.0
+  - 1.0
+  shell:
+  - - 0.0
+    - 0.0
+    - 0.012
+  - - 0.007
+    - 0.007
+    - 0.007
+  pad:
+  - - 0.0
+    - 0.00307
+    - 0.02412
+  - 0.00881
+- link: lh_rfdistal
+  tip: 16
+  surface: collision_mesh
+  normal:
+  - 0.0
+  - -1.0
+  - 1.0
+  shell:
+  - - 0.0
+    - 0.0
+    - 0.012
+  - - 0.007
+    - 0.007
+    - 0.007
+  pad:
+  - - 0.0
+    - 0.00307
+    - 0.02412
+  - 0.00881
+- link: lh_lfdistal
+  tip: 20
+  surface: collision_mesh
+  normal:
+  - 0.0
+  - -1.0
+  - 1.0
+  shell:
+  - - 0.0
+    - 0.0
+    - 0.012
+  - - 0.007
+    - 0.007
+    - 0.007
+  pad:
+  - - 0.0
+    - 0.00307
+    - 0.02412
+  - 0.00881
+- link: lh_thdistal
+  tip: 4
+  surface: collision_mesh
+  normal:
+  - 0.0
+  - -1.0
+  - 1.0
+  shell:
+  - - 0.0
+    - 0.0
+    - 0.012
+  - - 0.007
+    - 0.007
+    - 0.007
+  pad:
+  - - 0.0
+    - 0.00393
+    - 0.02493
+  - 0.01062
+flexion_only:
+- lh_FFJ3
+- lh_MFJ3
+- lh_RFJ3
+- lh_LFJ3
+- lh_THJ1
+- lh_FFJ0
+- lh_MFJ0
+- lh_RFJ0
+- lh_LFJ0
+coupled:
+  lh_FFJ0:
+  - lh_FFJ2
+  - lh_FFJ1
+  lh_MFJ0:
+  - lh_MFJ2
+  - lh_MFJ1
+  lh_RFJ0:
+  - lh_RFJ2
+  - lh_RFJ1
+  lh_LFJ0:
+  - lh_LFJ2
+  - lh_LFJ1
+guard_housings: false
+# Gazebo actuator torque cap (N m), also bounded by URDF effort.
+effort_limit_nm:
+  lh_FFJ4: 0.15
+  lh_FFJ3: 0.15
+  lh_FFJ2: 0.15
+  lh_FFJ1: 0.15
+  lh_MFJ4: 0.15
+  lh_MFJ3: 0.15
+  lh_MFJ2: 0.15
+  lh_MFJ1: 0.15
+  lh_RFJ4: 0.15
+  lh_RFJ3: 0.15
+  lh_RFJ2: 0.15
+  lh_RFJ1: 0.15
+  lh_LFJ5: 0.15
+  lh_LFJ4: 0.15
+  lh_LFJ3: 0.15
+  lh_LFJ2: 0.15
+  lh_LFJ1: 0.15
+  lh_THJ5: 0.6
+  lh_THJ4: 0.6
+  lh_THJ3: 0.6
+  lh_THJ2: 0.15
+  lh_THJ1: 0.6
+tendon_count: 4

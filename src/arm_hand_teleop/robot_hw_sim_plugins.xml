@@ -1,0 +1,6 @@
+<library path="lib/libarm_hand_teleop_hw">
+  <class name="arm_hand_teleop/BoundedRevoluteHWSim" type="arm_hand_teleop::BoundedRevoluteHWSim"
+         base_class_type="gazebo_ros_control::RobotHWSim">
+    <description>Gazebo joint feedback on the turn defined by the model's position limits.</description>
+  </class>
+</library>

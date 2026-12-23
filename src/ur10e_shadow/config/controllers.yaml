@@ -1,0 +1,92 @@
+# Angles in radians. Keep THJ4 one feedback period off the stop at
+# the unloaded reference rate (0.75 * 4 rad/s / 100 Hz).
+# The other thumb axes come from thumb_state_relaxed.
+ready_arm: [-0.4314488818, -1.8047123345, 2.2314453366, 2.7148596515, -1.139347445, 0.0, 0.0, 0.0]
+# Reserve 0.010 rad in J0. 0.004 rad was consumed on a wrist reversal.
+# J2 and J1 are nominally equal, but their measured split can differ.
+open_hand: [0.0, 0.0, 0.005, 0.005, 0.0, 0.0, 0.005, 0.005, 0.0, 0.0, 0.005, 0.005, 0.0, 0.0, 0.0, 0.005, 0.005, 0.1794, 0.03, -0.0944, 0.2629, 0.0837]
+joint_state_controller: {type: joint_state_controller/JointStateController, publish_rate: 100}
+arm_controller:
+  type: effort_controllers/JointTrajectoryController
+  joints: [la_shoulder_pan_joint, la_shoulder_lift_joint, la_elbow_joint, la_wrist_1_joint, la_wrist_2_joint, la_wrist_3_joint,
+    lh_WRJ2, lh_WRJ1]
+  gains:
+    la_shoulder_pan_joint: {p: 12000, d: 380, i: 2400, i_clamp: 90}
+    la_shoulder_lift_joint: {p: 16000, d: 460, i: 4800, i_clamp: 130}
+    la_elbow_joint: {p: 10000, d: 300, i: 3200, i_clamp: 100}
+    # With the hand attached, d=80 alternates effort every 0.5 ms near wrist_2=0.
+    la_wrist_1_joint: {p: 2500, d: 40, i: 800, i_clamp: 40}
+    la_wrist_2_joint: {p: 2500, d: 80, i: 800, i_clamp: 40}
+    la_wrist_3_joint: {p: 400, d: 8, i: 110, i_clamp: 15}
+    lh_WRJ2: {p: 210, d: 2, i: 60, i_clamp: 6}
+    lh_WRJ1: {p: 150, d: 2.4, i: 50, i_clamp: 6}
+  constraints:
+    goal_time: 2.0
+    stopped_velocity_tolerance: 0.1
+    la_shoulder_pan_joint: {goal: 0.055}
+    la_shoulder_lift_joint: {goal: 0.055}
+    la_elbow_joint: {goal: 0.055}
+    la_wrist_1_joint: {goal: 0.055}
+    la_wrist_2_joint: {goal: 0.055}
+    la_wrist_3_joint: {goal: 0.055}
+    lh_WRJ2: {goal: 0.055}
+    lh_WRJ1: {goal: 0.055}
+  state_publish_rate: 50
+  allow_partial_joints_goal: true
+hand_controller:
+  type: effort_controllers/JointTrajectoryController
+  joints: [lh_FFJ4, lh_FFJ3, lh_FFJ2, lh_FFJ1, lh_MFJ4, lh_MFJ3, lh_MFJ2, lh_MFJ1, lh_RFJ4, lh_RFJ3, lh_RFJ2, lh_RFJ1, lh_LFJ5,
+    lh_LFJ4, lh_LFJ3, lh_LFJ2, lh_LFJ1, lh_THJ5, lh_THJ4, lh_THJ3, lh_THJ2, lh_THJ1]
+  gains:
+    lh_FFJ4: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_FFJ3: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_FFJ2: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_FFJ1: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_MFJ4: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_MFJ3: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_MFJ2: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_MFJ1: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_RFJ4: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_RFJ3: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_RFJ2: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_RFJ1: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_LFJ5: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_LFJ4: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_LFJ3: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_LFJ2: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_LFJ1: {p: 3.0, d: 0.008, i: 0.9, i_clamp: 0.3}
+    lh_THJ5: {p: 4.0, d: 0.012, i: 1.2, i_clamp: 0.4}
+    lh_THJ4: {p: 4.0, d: 0.012, i: 1.2, i_clamp: 0.4}
+    lh_THJ3: {p: 4.0, d: 0.012, i: 1.2, i_clamp: 0.4}
+    # The distal pair carries the fingertip load. Gravity is compensated
+    # in the simulated drive. Do not integrate a previous contact into
+    # the next opening or pinch.
+    lh_THJ2: {p: 6.0, d: 0.012, i: 0.0, i_clamp: 0.0}
+    lh_THJ1: {p: 4.0, d: 0.012, i: 0.0, i_clamp: 0.0}
+  constraints:
+    goal_time: 2.0
+    stopped_velocity_tolerance: 0.1
+    lh_FFJ4: {goal: 0.055}
+    lh_FFJ3: {goal: 0.055}
+    lh_FFJ2: {goal: 0.055}
+    lh_FFJ1: {goal: 0.055}
+    lh_MFJ4: {goal: 0.055}
+    lh_MFJ3: {goal: 0.055}
+    lh_MFJ2: {goal: 0.055}
+    lh_MFJ1: {goal: 0.055}
+    lh_RFJ4: {goal: 0.055}
+    lh_RFJ3: {goal: 0.055}
+    lh_RFJ2: {goal: 0.055}
+    lh_RFJ1: {goal: 0.055}
+    lh_LFJ5: {goal: 0.055}
+    lh_LFJ4: {goal: 0.055}
+    lh_LFJ3: {goal: 0.055}
+    lh_LFJ2: {goal: 0.055}
+    lh_LFJ1: {goal: 0.055}
+    lh_THJ5: {goal: 0.055}
+    lh_THJ4: {goal: 0.055}
+    lh_THJ3: {goal: 0.055}
+    lh_THJ2: {goal: 0.055}
+    lh_THJ1: {goal: 0.055}
+  state_publish_rate: 50
+  allow_partial_joints_goal: true

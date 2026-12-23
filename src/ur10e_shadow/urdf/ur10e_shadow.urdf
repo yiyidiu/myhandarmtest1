@@ -1,0 +1,1700 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- UR10e + Shadow E3M5 left. See licenses and upstream revisions in README.md. -->
+<robot xmlns:controller="http://playerstage.sourceforge.net/gazebo/xmlschema/#controller" xmlns:interface="http://playerstage.sourceforge.net/gazebo/xmlschema/#interface" xmlns:sensor="http://playerstage.sourceforge.net/gazebo/xmlschema/#sensor" name="ur10e_shadow">
+  <link name="world"/>
+  <link name="base_link"/>
+  <link name="la_base_link_inertia">
+    <visual>
+      <origin rpy="0 0 3.141592653589793" xyz="0 0 0"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/visual/base.dae"/>
+      </geometry>
+      <material name="LightGrey">
+        <color rgba="0.7 0.7 0.7 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 3.141592653589793" xyz="0 0 0"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/collision/base.stl"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="4.0"/>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <inertia ixx="0.0061063308908" ixy="0.0" ixz="0.0" iyy="0.0061063308908" iyz="0.0" izz="0.01125"/>
+    </inertial>
+  </link>
+  <link name="la_shoulder_link">
+    <visual>
+      <origin rpy="0 0 3.141592653589793" xyz="0 0 0"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/visual/shoulder.dae"/>
+      </geometry>
+      <material name="LightGrey">
+        <color rgba="0.7 0.7 0.7 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 3.141592653589793" xyz="0 0 0"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/collision/shoulder.stl"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="7.369"/>
+      <origin rpy="1.570796326794897 0 0" xyz="0.021 -0.027 0.0"/>
+      <inertia ixx="0.03408" ixy="2e-05" ixz="-0.00425" iyy="0.03529" iyz="8e-05" izz="0.02156"/>
+    </inertial>
+  </link>
+  <link name="la_upper_arm_link">
+    <visual>
+      <origin rpy="1.5707963267948966 0 -1.5707963267948966" xyz="0 0 0.1762"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/visual/upperarm.dae"/>
+      </geometry>
+      <material name="LightGrey">
+        <color rgba="0.7 0.7 0.7 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="1.5707963267948966 0 -1.5707963267948966" xyz="0 0 0.1762"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/collision/upperarm.stl"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="13.051"/>
+      <origin rpy="0 0 0" xyz="-0.2327 0.0 0.158"/>
+      <inertia ixx="0.02814" ixy="5e-05" ixz="-0.01561" iyy="0.77068" iyz="2e-05" izz="0.76943"/>
+    </inertial>
+  </link>
+  <link name="la_forearm_link">
+    <visual>
+      <origin rpy="1.5707963267948966 0 -1.5707963267948966" xyz="0 0 0.0393"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/visual/forearm.dae"/>
+      </geometry>
+      <material name="LightGrey">
+        <color rgba="0.7 0.7 0.7 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="1.5707963267948966 0 -1.5707963267948966" xyz="0 0 0.0393"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/collision/forearm.stl"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="3.989"/>
+      <origin rpy="0 0 0" xyz="-0.33155 0.0 0.068"/>
+      <inertia ixx="0.01014" ixy="8e-05" ixz="0.00916" iyy="0.30928" iyz="0.0" izz="0.30646"/>
+    </inertial>
+  </link>
+  <link name="la_wrist_1_link">
+    <visual>
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 -0.135"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/visual/wrist1.dae"/>
+      </geometry>
+      <material name="LightGrey">
+        <color rgba="0.7 0.7 0.7 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 -0.135"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/collision/wrist1.stl"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="2.1"/>
+      <origin rpy="1.570796326794897 0 0" xyz="0.0 -0.018 0.007"/>
+      <inertia ixx="0.00296" ixy="-1e-05" ixz="0.0" iyy="0.00222" iyz="-0.00024" izz="0.00258"/>
+    </inertial>
+  </link>
+  <link name="la_wrist_2_link">
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 -0.12"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/visual/wrist2.dae"/>
+      </geometry>
+      <material name="LightGrey">
+        <color rgba="0.7 0.7 0.7 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 -0.12"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/collision/wrist2.stl"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="1.98"/>
+      <origin rpy="-1.570796326794897 0 0" xyz="0.0 0.018 -0.007"/>
+      <inertia ixx="0.00296" ixy="-1e-05" ixz="0.0" iyy="0.00222" iyz="-0.00024" izz="0.00258"/>
+    </inertial>
+  </link>
+  <link name="la_wrist_3_link">
+    <visual>
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 -0.1168"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/visual/wrist3.dae"/>
+      </geometry>
+      <material name="LightGrey">
+        <color rgba="0.7 0.7 0.7 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 -0.1168"/>
+      <geometry>
+        <mesh filename="package://ur10e_shadow/meshes/ur10e/collision/wrist3.stl"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.615"/>
+      <origin rpy="0 0 0" xyz="0.0 0.0 -0.026"/>
+      <inertia ixx="0.0004" ixy="0.0" ixz="0.0" iyy="0.00041" iyz="0.0" izz="0.00034"/>
+    </inertial>
+  </link>
+  <!-- Gazebo folds the fixed hand forearm into la_wrist_3_link. In SDF,
+       either link enables a nonadjacent contact. Leave only this merged
+       housing and lh_palm off together (their wrist housings overlap).
+       The strict MoveIt check still sees the original individual links. -->
+  <gazebo reference="base_link"><selfCollide>true</selfCollide></gazebo>
+  <gazebo reference="la_shoulder_link"><selfCollide>true</selfCollide></gazebo>
+  <gazebo reference="la_upper_arm_link"><selfCollide>true</selfCollide></gazebo>
+  <gazebo reference="la_forearm_link"><selfCollide>true</selfCollide></gazebo>
+  <gazebo reference="la_wrist_1_link"><selfCollide>true</selfCollide></gazebo>
+  <gazebo reference="la_wrist_2_link"><selfCollide>true</selfCollide></gazebo>
+  <joint name="la_base_link-base_link_inertia" type="fixed">
+    <parent link="base_link"/>
+    <child link="la_base_link_inertia"/>
+    <origin rpy="0 0 3.141592653589793" xyz="0 0 0"/>
+  </joint>
+  <joint name="la_shoulder_pan_joint" type="revolute">
+    <parent link="la_base_link_inertia"/>
+    <child link="la_shoulder_link"/>
+    <origin rpy="0 0 0" xyz="0 0 0.1807"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="330.0" lower="-6.283185307179586" upper="6.283185307179586" velocity="2.0943951023931953"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <joint name="la_shoulder_lift_joint" type="revolute">
+    <parent link="la_shoulder_link"/>
+    <child link="la_upper_arm_link"/>
+    <origin rpy="1.570796327 0 0" xyz="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="330.0" lower="-6.283185307179586" upper="6.283185307179586" velocity="2.0943951023931953"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <joint name="la_elbow_joint" type="revolute">
+    <parent link="la_upper_arm_link"/>
+    <child link="la_forearm_link"/>
+    <origin rpy="0 0 0" xyz="-0.6127 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="150.0" lower="-3.141592653589793" upper="3.141592653589793" velocity="3.141592653589793"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <joint name="la_wrist_1_joint" type="revolute">
+    <parent link="la_forearm_link"/>
+    <child link="la_wrist_1_link"/>
+    <origin rpy="0 0 0" xyz="-0.57155 0 0.17415"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="54.0" lower="-6.283185307179586" upper="6.283185307179586" velocity="3.141592653589793"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <joint name="la_wrist_2_joint" type="revolute">
+    <parent link="la_wrist_1_link"/>
+    <child link="la_wrist_2_link"/>
+    <origin rpy="1.570796327 0 0" xyz="0 -0.11985 -2.458164590756244e-11"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="54.0" lower="-6.283185307179586" upper="6.283185307179586" velocity="3.141592653589793"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <joint name="la_wrist_3_joint" type="revolute">
+    <parent link="la_wrist_2_link"/>
+    <child link="la_wrist_3_link"/>
+    <origin rpy="1.570796326589793 3.141592653589793 3.141592653589793" xyz="0 0.11655 -2.390480459346185e-11"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="54.0" lower="-6.283185307179586" upper="6.283185307179586" velocity="3.141592653589793"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <link name="la_base"/>
+  <joint name="la_base_link-base_fixed_joint" type="fixed">
+    <origin rpy="0 0 3.141592653589793" xyz="0 0 0"/>
+    <parent link="base_link"/>
+    <child link="la_base"/>
+  </joint>
+  <link name="la_flange"/>
+  <joint name="la_wrist_3-flange" type="fixed">
+    <parent link="la_wrist_3_link"/>
+    <child link="la_flange"/>
+    <origin rpy="0 -1.5707963267948966 -1.5707963267948966" xyz="0 0 0"/>
+  </joint>
+  <link name="la_tool0"/>
+  <joint name="la_flange-tool0" type="fixed">
+    <origin rpy="1.5707963267948966 0 1.5707963267948966" xyz="0 0 0"/>
+    <parent link="la_flange"/>
+    <child link="la_tool0"/>
+  </joint>
+  <material name="Blue">
+    <color rgba="0.0 0.0 0.8 1.0"/>
+  </material>
+  <material name="Green">
+    <color rgba="0.0 0.8 0.0 1.0"/>
+  </material>
+  <material name="BiotacGreen">
+    <color rgba="0.31 0.85 0.42 1.0"/>
+  </material>
+  <material name="Grey">
+    <color rgba="0.2 0.2 0.2 1.0"/>
+  </material>
+  <material name="LightGrey">
+    <color rgba="0.6 0.6 0.6 1.0"/>
+  </material>
+  <material name="Red">
+    <color rgba="0.8 0.0 0.0 1.0"/>
+  </material>
+  <material name="White">
+    <color rgba="1.0 1.0 1.0 1.0"/>
+  </material>
+  <gazebo>
+    <plugin filename="libgazebo_ros_control.so" name="gazebo_ros_control">
+      <robotSimType>arm_hand_teleop/BoundedRevoluteHWSim</robotSimType>
+      <robotNamespace>/ur10e_shadow</robotNamespace>
+      <robotParam>/robot_description</robotParam>
+      <controlPeriod>0.0005</controlPeriod>
+    </plugin>
+  </gazebo>
+  <link name="lh_forearm">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0.09"/>
+      <mass value="3.0"/>
+      <inertia ixx="0.0138" ixy="0.0" ixz="0.0" iyy="0.0138" iyz="0.0" izz="0.00744"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0.006"/>
+      <geometry name="lh_forearm_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/forearm_E3M5.stl"/>
+      </geometry>
+      <material name="light_grey">
+        <color rgba="0.90000 0.90000 0.90000 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.006"/>
+      <geometry name="lh_forearm_collision">
+        <mesh filename="package://ur10e_shadow/meshes/hand/forearm_collision_E3M5.stl"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0.78 0" xyz="0 -0.01 0.187"/>
+      <geometry>
+        <box size="0.07 0.07 0.07"/>
+      </geometry>
+    </collision>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_mounting_plate">
+        <mesh filename="package://ur10e_shadow/meshes/hand/mounting_plate_E3M5.stl"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.002"/>
+      <geometry>
+        <cylinder length="0.008" radius="0.0675"/>
+      </geometry>
+    </collision>
+  </link>
+  <gazebo reference="lh_forearm">
+    <selfCollide>false</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_wrist">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0.029"/>
+      <mass value="0.1"/>
+      <inertia ixx="0.000035" ixy="0.0" ixz="0.0" iyy="0.000064" iyz="0.0" izz="0.0000438"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_wrist_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/wrist_E3M5.stl"/>
+      </geometry>
+      <material name="LightGrey"/>
+    </visual>
+    <collision>
+      <origin rpy="1.5708 1.5708 0" xyz="0 0 0"/>
+      <geometry name="lh_wrist_collision_geom">
+        <cylinder length="0.030" radius="0.0135"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 1.5708 0" xyz="0.026 0 0.034"/>
+      <geometry>
+        <cylinder length="0.010" radius="0.011"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 1.5708 0" xyz="-0.031 0 0.034"/>
+      <geometry>
+        <cylinder length="0.010" radius="0.011"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 -0.7854 0" xyz="0.021 0 0.011"/>
+      <geometry>
+        <box size="0.027 0.018 0.010"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0.7854 0" xyz="-0.026 0 0.010"/>
+      <geometry>
+        <box size="0.027 0.018 0.010"/>
+      </geometry>
+    </collision>
+  </link>
+  <gazebo reference="lh_wrist">
+    <material>Gazebo/DarkGrey</material>
+    <selfCollide>true</selfCollide>
+  </gazebo>
+  <joint name="lh_WRJ2" type="revolute">
+    <parent link="lh_forearm"/>
+    <child link="lh_wrist"/>
+    <origin rpy="0 0 0" xyz="0 -0.010 0.21301"/>
+    <axis xyz="0 -1 0"/>
+    <limit effort="10" lower="-0.5235987755982988" upper="0.17453292519943295" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_WRJ2">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <link name="lh_palm">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0.035"/>
+      <mass value="0.3"/>
+      <inertia ixx="0.0003581" ixy="0.0" ixz="0.0" iyy="0.0005287" iyz="0.0" izz="0.000191"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_palm_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/palm_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="-0.011 0.0085 0.038"/>
+      <geometry name="lh_palm_collision_geom">
+        <box size="0.062 0.007 0.098"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0.002 -0.0035 0.038"/>
+      <geometry>
+        <box size="0.036 0.017 0.098"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="-0.029 -0.0035 0.082"/>
+      <geometry>
+        <box size="0.026 0.017 0.010"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0.2 0 -0.25" xyz="-0.0265 -0.001 0.070"/>
+      <geometry>
+        <box size="0.026 0.014 0.018"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="-0.0315 -0.0085 0.001"/>
+      <geometry>
+        <box size="0.021 0.027 0.024"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0.48" xyz="-0.0125 -0.015 0.009"/>
+      <geometry>
+        <box size="0.022 0.005 0.040"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="-0.011 0 0.089"/>
+      <geometry>
+        <box size="0.018 0.024 0.004"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0.03 0 0.009"/>
+      <geometry>
+        <box size="0.020 0.024 0.040"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_ee_fixed_joint" type="fixed">
+    <parent link="lh_palm"/>
+    <child link="lh_manipulator"/>
+    <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.05"/>
+  </joint>
+  <link name="lh_manipulator"/>
+  <joint name="lh_WRJ1" type="revolute">
+    <parent link="lh_wrist"/>
+    <child link="lh_palm"/>
+    <origin rpy="0 0 0" xyz="0 0 0.034"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="30" lower="-0.6981317007977318" upper="0.4886921905584123" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_WRJ1">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <link name="lh_imu"/>
+  <joint name="lh_palm_to_imu" type="fixed">
+    <parent link="lh_palm"/>
+    <child link="lh_imu"/>
+    <origin rpy="-1.5707963 3.141592 0.0" xyz="0.01785 0.00765 0.049125"/>
+  </joint>
+  <gazebo reference="lh_palm">
+  <material>Gazebo/Grey</material></gazebo>
+  <link name="lh_ffknuckle">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <mass value="0.008"/>
+      <inertia ixx="0.00000026" ixy="0.0" ixz="0.0" iyy="0.00000026" iyz="0.0" izz="0.00000032"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0.0005"/>
+      <geometry name="lh_ffknuckle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_knuckle_E3M5.stl"/>
+      </geometry>
+      <material name="LightGrey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 1.5708 0" xyz="0 0 0"/>
+      <geometry name="lh_ffknuckle_collision_geom">
+        <cylinder length="0.014" radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_FFJ4" type="revolute">
+    <parent link="lh_palm"/>
+    <child link="lh_ffknuckle"/>
+    <origin rpy="0 0 0" xyz="-0.033 0 0.095"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="2" lower="-0.3490658503988659" upper="0.3490658503988659" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_FFJ4">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_ffknuckle">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/DarkGrey</material>
+  </gazebo>
+  <link name="lh_ffproximal">
+    <inertial>
+      <mass value="0.030"/>
+      <origin xyz="0 0 0.0225"/>
+      <inertia ixx="0.0000098" ixy="0.0" ixz="0.0" iyy="0.00001" iyz="0.0" izz="0.0000018"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_ffproximal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_proximal_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.025"/>
+      <geometry name="lh_ffproximal_collision_geom">
+        <cylinder length="0.040" radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_FFJ3" type="revolute">
+    <parent link="lh_ffknuckle"/>
+    <child link="lh_ffproximal"/>
+    <origin rpy="0 0 0" xyz="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="-0.2617993877991494" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_FFJ3">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_ffproximal">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_ffmiddle">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0.0125"/>
+      <mass value="0.017"/>
+      <inertia ixx="0.0000026" ixy="0.0" ixz="0.0" iyy="0.0000027" iyz="0.0" izz="0.00000087"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_ffmiddle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_middle_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.0125"/>
+      <geometry name="lh_ffmiddle_collision_geom">
+        <cylinder length="0.025" radius="0.007"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.0"/>
+      <geometry>
+        <sphere radius="0.007"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.025"/>
+      <geometry>
+        <sphere radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_FFJ2" type="revolute">
+    <parent link="lh_ffproximal"/>
+    <child link="lh_ffmiddle"/>
+    <origin rpy="0 0 0" xyz="0 0 0.045"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_FFJ2">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_ffmiddle">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_ffdistal">
+    <inertial>
+      <mass value="0.012"/>
+      <origin xyz="0 0 0.012"/>
+      <inertia ixx="0.00000094" ixy="0.0" ixz="0.0" iyy="0.0000011" iyz="0.0" izz="0.00000053"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_ffdistal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_distal_pst.stl"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_ffdistal_collision_geom">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_distal_pst_hull.stl"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_FFJ1" type="revolute">
+    <parent link="lh_ffmiddle"/>
+    <child link="lh_ffdistal"/>
+    <origin rpy="0 0 0" xyz="0 0 0.025"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_FFJ1">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <link name="lh_fftip">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="0.0" ixy="0.0" ixz="0.0" iyy="0.0" iyz="0.0" izz="0.0"/>
+    </inertial>
+  </link>
+  <joint name="lh_FFtip" type="fixed">
+    <parent link="lh_ffdistal"/>
+    <child link="lh_fftip"/>
+    <origin rpy="0 0 0" xyz="0 0 0.026"/>
+  </joint>
+  <gazebo reference="lh_ffdistal">
+    <mu1 value="1.0"/>
+    <mu2 value="1.0"/>
+    <kp value="10000000.0"/>
+    <kd value="1.0"/>
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/SkyBlue</material>
+  </gazebo>
+  <link name="lh_mfknuckle">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <mass value="0.008"/>
+      <inertia ixx="0.00000026" ixy="0.0" ixz="0.0" iyy="0.00000026" iyz="0.0" izz="0.00000032"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0.0005"/>
+      <geometry name="lh_mfknuckle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_knuckle_E3M5.stl"/>
+      </geometry>
+      <material name="LightGrey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 1.5708 0" xyz="0 0 0"/>
+      <geometry name="lh_mfknuckle_collision_geom">
+        <cylinder length="0.014" radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_MFJ4" type="revolute">
+    <parent link="lh_palm"/>
+    <child link="lh_mfknuckle"/>
+    <origin rpy="0 0 0" xyz="-0.011 0 0.099"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="2" lower="-0.3490658503988659" upper="0.3490658503988659" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_MFJ4">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_mfknuckle">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/DarkGrey</material>
+  </gazebo>
+  <link name="lh_mfproximal">
+    <inertial>
+      <mass value="0.030"/>
+      <origin xyz="0 0 0.0225"/>
+      <inertia ixx="0.0000098" ixy="0.0" ixz="0.0" iyy="0.00001" iyz="0.0" izz="0.0000018"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_mfproximal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_proximal_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.025"/>
+      <geometry name="lh_mfproximal_collision_geom">
+        <cylinder length="0.040" radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_MFJ3" type="revolute">
+    <parent link="lh_mfknuckle"/>
+    <child link="lh_mfproximal"/>
+    <origin rpy="0 0 0" xyz="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="-0.2617993877991494" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_MFJ3">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_mfproximal">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_mfmiddle">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0.0125"/>
+      <mass value="0.017"/>
+      <inertia ixx="0.0000026" ixy="0.0" ixz="0.0" iyy="0.0000027" iyz="0.0" izz="0.00000087"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_mfmiddle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_middle_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.0125"/>
+      <geometry name="lh_mfmiddle_collision_geom">
+        <cylinder length="0.025" radius="0.007"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.0"/>
+      <geometry>
+        <sphere radius="0.007"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.025"/>
+      <geometry>
+        <sphere radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_MFJ2" type="revolute">
+    <parent link="lh_mfproximal"/>
+    <child link="lh_mfmiddle"/>
+    <origin rpy="0 0 0" xyz="0 0 0.045"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_MFJ2">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_mfmiddle">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_mfdistal">
+    <inertial>
+      <mass value="0.012"/>
+      <origin xyz="0 0 0.012"/>
+      <inertia ixx="0.00000094" ixy="0.0" ixz="0.0" iyy="0.0000011" iyz="0.0" izz="0.00000053"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_mfdistal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_distal_pst.stl"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_mfdistal_collision_geom">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_distal_pst_hull.stl"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_MFJ1" type="revolute">
+    <parent link="lh_mfmiddle"/>
+    <child link="lh_mfdistal"/>
+    <origin rpy="0 0 0" xyz="0 0 0.025"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_MFJ1">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <link name="lh_mftip">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="0.0" ixy="0.0" ixz="0.0" iyy="0.0" iyz="0.0" izz="0.0"/>
+    </inertial>
+  </link>
+  <joint name="lh_MFtip" type="fixed">
+    <parent link="lh_mfdistal"/>
+    <child link="lh_mftip"/>
+    <origin rpy="0 0 0" xyz="0 0 0.026"/>
+  </joint>
+  <gazebo reference="lh_mfdistal">
+    <mu1 value="1.0"/>
+    <mu2 value="1.0"/>
+    <kp value="10000000.0"/>
+    <kd value="1.0"/>
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/SkyBlue</material>
+  </gazebo>
+  <link name="lh_rfknuckle">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <mass value="0.008"/>
+      <inertia ixx="0.00000026" ixy="0.0" ixz="0.0" iyy="0.00000026" iyz="0.0" izz="0.00000032"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0.0005"/>
+      <geometry name="lh_rfknuckle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_knuckle_E3M5.stl"/>
+      </geometry>
+      <material name="LightGrey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 1.5708 0" xyz="0 0 0"/>
+      <geometry name="lh_rfknuckle_collision_geom">
+        <cylinder length="0.014" radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_RFJ4" type="revolute">
+    <parent link="lh_palm"/>
+    <child link="lh_rfknuckle"/>
+    <origin rpy="0 0 0" xyz="0.011 0 0.095"/>
+    <axis xyz="0 -1 0"/>
+    <limit effort="2" lower="-0.3490658503988659" upper="0.3490658503988659" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_RFJ4">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_rfknuckle">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/DarkGrey</material>
+  </gazebo>
+  <link name="lh_rfproximal">
+    <inertial>
+      <mass value="0.030"/>
+      <origin xyz="0 0 0.0225"/>
+      <inertia ixx="0.0000098" ixy="0.0" ixz="0.0" iyy="0.00001" iyz="0.0" izz="0.0000018"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_rfproximal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_proximal_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.025"/>
+      <geometry name="lh_rfproximal_collision_geom">
+        <cylinder length="0.040" radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_RFJ3" type="revolute">
+    <parent link="lh_rfknuckle"/>
+    <child link="lh_rfproximal"/>
+    <origin rpy="0 0 0" xyz="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="-0.2617993877991494" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_RFJ3">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_rfproximal">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_rfmiddle">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0.0125"/>
+      <mass value="0.017"/>
+      <inertia ixx="0.0000026" ixy="0.0" ixz="0.0" iyy="0.0000027" iyz="0.0" izz="0.00000087"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_rfmiddle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_middle_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.0125"/>
+      <geometry name="lh_rfmiddle_collision_geom">
+        <cylinder length="0.025" radius="0.007"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.0"/>
+      <geometry>
+        <sphere radius="0.007"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.025"/>
+      <geometry>
+        <sphere radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_RFJ2" type="revolute">
+    <parent link="lh_rfproximal"/>
+    <child link="lh_rfmiddle"/>
+    <origin rpy="0 0 0" xyz="0 0 0.045"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_RFJ2">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_rfmiddle">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_rfdistal">
+    <inertial>
+      <mass value="0.012"/>
+      <origin xyz="0 0 0.012"/>
+      <inertia ixx="0.00000094" ixy="0.0" ixz="0.0" iyy="0.0000011" iyz="0.0" izz="0.00000053"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_rfdistal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_distal_pst.stl"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_rfdistal_collision_geom">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_distal_pst_hull.stl"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_RFJ1" type="revolute">
+    <parent link="lh_rfmiddle"/>
+    <child link="lh_rfdistal"/>
+    <origin rpy="0 0 0" xyz="0 0 0.025"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_RFJ1">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <link name="lh_rftip">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="0.0" ixy="0.0" ixz="0.0" iyy="0.0" iyz="0.0" izz="0.0"/>
+    </inertial>
+  </link>
+  <joint name="lh_RFtip" type="fixed">
+    <parent link="lh_rfdistal"/>
+    <child link="lh_rftip"/>
+    <origin rpy="0 0 0" xyz="0 0 0.026"/>
+  </joint>
+  <gazebo reference="lh_rfdistal">
+    <mu1 value="1.0"/>
+    <mu2 value="1.0"/>
+    <kp value="10000000.0"/>
+    <kd value="1.0"/>
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/SkyBlue</material>
+  </gazebo>
+  <link name="lh_lfmetacarpal">
+    <inertial>
+      <origin rpy="0 -0.9599 0" xyz="-0.03174867647058824 0 0.02235294117647059"/>
+      <mass value="0.030"/>
+      <inertia ixx="0.0000145" ixy="0.0" ixz="0.0" iyy="0.00001638" iyz="0.0" izz="0.000004272"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 -0.9599 0" xyz="0 0 0"/>
+      <geometry name="lh_lfmetacarpal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/lf_metacarpal_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 -0.9599 0" xyz="-0.026986375 0 0.019"/>
+      <geometry name="lh_lfmetacarpal_collision_geom">
+        <box size="0.018 0.024 0.040"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_LFJ5" type="revolute">
+    <parent link="lh_palm"/>
+    <child link="lh_lfmetacarpal"/>
+    <origin rpy="0 0.9599 0" xyz="0.033 0 0.02071"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="0.7853981633974483" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_LFJ5">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_lfmetacarpal">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_lfknuckle">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <mass value="0.008"/>
+      <inertia ixx="0.00000026" ixy="0.0" ixz="0.0" iyy="0.00000026" iyz="0.0" izz="0.00000032"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0.0005"/>
+      <geometry name="lh_lfknuckle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_knuckle_E3M5.stl"/>
+      </geometry>
+      <material name="LightGrey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 1.5708 0" xyz="0 0 0"/>
+      <geometry name="lh_lfknuckle_collision_geom">
+        <cylinder length="0.014" radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_LFJ4" type="revolute">
+    <parent link="lh_lfmetacarpal"/>
+    <child link="lh_lfknuckle"/>
+    <origin rpy="0 -0.9599 0" xyz="-0.05397275 0 0.03779463"/>
+    <axis xyz="0 -1 0"/>
+    <limit effort="2" lower="-0.3490658503988659" upper="0.3490658503988659" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_LFJ4">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_lfknuckle">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/DarkGrey</material>
+  </gazebo>
+  <link name="lh_lfproximal">
+    <inertial>
+      <mass value="0.030"/>
+      <origin xyz="0 0 0.0225"/>
+      <inertia ixx="0.0000098" ixy="0.0" ixz="0.0" iyy="0.00001" iyz="0.0" izz="0.0000018"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_lfproximal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_proximal_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.025"/>
+      <geometry name="lh_lfproximal_collision_geom">
+        <cylinder length="0.040" radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_LFJ3" type="revolute">
+    <parent link="lh_lfknuckle"/>
+    <child link="lh_lfproximal"/>
+    <origin rpy="0 0 0" xyz="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="-0.2617993877991494" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_LFJ3">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_lfproximal">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_lfmiddle">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0.0125"/>
+      <mass value="0.017"/>
+      <inertia ixx="0.0000026" ixy="0.0" ixz="0.0" iyy="0.0000027" iyz="0.0" izz="0.00000087"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_lfmiddle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_middle_E3M5.stl"/>
+      </geometry>
+      <material name="Grey"/>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.0125"/>
+      <geometry name="lh_lfmiddle_collision_geom">
+        <cylinder length="0.025" radius="0.007"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.0"/>
+      <geometry>
+        <sphere radius="0.007"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.025"/>
+      <geometry>
+        <sphere radius="0.007"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_LFJ2" type="revolute">
+    <parent link="lh_lfproximal"/>
+    <child link="lh_lfmiddle"/>
+    <origin rpy="0 0 0" xyz="0 0 0.045"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_LFJ2">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_lfmiddle">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_lfdistal">
+    <inertial>
+      <mass value="0.012"/>
+      <origin xyz="0 0 0.012"/>
+      <inertia ixx="0.00000094" ixy="0.0" ixz="0.0" iyy="0.0000011" iyz="0.0" izz="0.00000053"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_lfdistal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_distal_pst.stl"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_lfdistal_collision_geom">
+        <mesh filename="package://ur10e_shadow/meshes/hand/f_distal_pst_hull.stl"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_LFJ1" type="revolute">
+    <parent link="lh_lfmiddle"/>
+    <child link="lh_lfdistal"/>
+    <origin rpy="0 0 0" xyz="0 0 0.025"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2" lower="0" upper="1.5707963267948966" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_LFJ1">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <link name="lh_lftip">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="0.0" ixy="0.0" ixz="0.0" iyy="0.0" iyz="0.0" izz="0.0"/>
+    </inertial>
+  </link>
+  <joint name="lh_LFtip" type="fixed">
+    <parent link="lh_lfdistal"/>
+    <child link="lh_lftip"/>
+    <origin rpy="0 0 0" xyz="0 0 0.026"/>
+  </joint>
+  <gazebo reference="lh_lfdistal">
+    <mu1 value="1.0"/>
+    <mu2 value="1.0"/>
+    <kp value="10000000.0"/>
+    <kd value="1.0"/>
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/SkyBlue</material>
+  </gazebo>
+  <link name="lh_thbase">
+    <inertial>
+      <mass value="0.010"/>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <inertia ixx="0.00000016" ixy="0.0" ixz="0.0" iyy="0.00000016" iyz="0.0" izz="0.00000016"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_thbase_visual">
+        <box size="0.001 0.001 0.001"/>
+      </geometry>
+      <material name="shadow_thbase_material">
+        <color rgba="0.5 0.5 0.5 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_thbase_collision_geom">
+        <sphere radius="0.011"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_THJ5" type="revolute">
+    <parent link="lh_palm"/>
+    <child link="lh_thbase"/>
+    <origin rpy="-0.7853981633974483 0 1.5707963267948966" xyz="-0.034 -0.00858 0.029"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="5.0" lower="-1.0471975511965976" upper="1.0471975511965976" velocity="4.0"/>
+    <dynamics damping="0.2"/>
+  </joint>
+  <gazebo reference="lh_THJ5">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_thbase">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/DarkGrey</material>
+  </gazebo>
+  <link name="lh_thproximal">
+    <inertial>
+      <mass value="0.040"/>
+      <origin rpy="0 0 0" xyz="0 0 0.019"/>
+      <inertia ixx="0.0000136" ixy="0.0" ixz="0.0" iyy="0.0000136" iyz="0.0" izz="0.00000313"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 1.5707963267948966" xyz="0 0 0"/>
+      <geometry name="lh_thproximal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/th_proximal_E3M5.stl"/>
+      </geometry>
+      <material name="shadow_thproximal_material">
+        <color rgba="0.2 0.2 0.2 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.020"/>
+      <geometry name="lh_thproximal_collision_geom">
+        <cylinder length="0.018" radius="0.012"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_THJ4" type="revolute">
+    <parent link="lh_thbase"/>
+    <child link="lh_thproximal"/>
+    <origin rpy="0 0 0" xyz="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit effort="3" lower="0.0" upper="1.2217304763960306" velocity="4.0"/>
+    <dynamics damping="0.2"/>
+  </joint>
+  <gazebo reference="lh_THJ4">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_thproximal">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_thhub">
+    <inertial>
+      <mass value="0.005"/>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <inertia ixx="0.000001" ixy="0.0" ixz="0.0" iyy="0.000001" iyz="0.0" izz="0.0000003"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_thhub_visual">
+        <box size="0.001 0.001 0.001"/>
+      </geometry>
+      <material name="shadow_thhub_material">
+        <color rgba="0.7 0.7 0.7 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_thhub_collision_geom">
+        <sphere radius="0.010"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_THJ3" type="revolute">
+    <parent link="lh_thproximal"/>
+    <child link="lh_thhub"/>
+    <origin rpy="0 0 0" xyz="0 0 0.038"/>
+    <axis xyz="0 -1 0"/>
+    <limit effort="2.0" lower="-0.20943951023931953" upper="0.20943951023931953" velocity="4.0"/>
+    <dynamics damping="0.2"/>
+  </joint>
+  <gazebo reference="lh_THJ3">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_thhub">
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/Grey</material>
+  </gazebo>
+  <link name="lh_thmiddle">
+    <inertial>
+      <mass value="0.020"/>
+      <origin rpy="0 0 0" xyz="0 0 0.016"/>
+      <inertia ixx="0.0000051" ixy="0.0" ixz="0.0" iyy="0.0000051" iyz="0.0" izz="0.00000121"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 1.5707963267948966" xyz="0 0 0"/>
+      <geometry name="lh_thmiddle_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/th_middle_E3M5.stl"/>
+      </geometry>
+      <material name="shadow_thmiddle_material">
+        <color rgba="0.2 0.2 0.2 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.012"/>
+      <geometry name="lh_thmiddle_collision_geom">
+        <cylinder length="0.018" radius="0.011"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.019"/>
+      <geometry>
+        <sphere radius="0.011"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 1.5708 0" xyz="0 0 0.032"/>
+      <geometry>
+        <cylinder length="0.014" radius="0.010"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_THJ2" type="revolute">
+    <parent link="lh_thhub"/>
+    <child link="lh_thmiddle"/>
+    <origin rpy="0 0 0" xyz="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="2.0" lower="-0.6981317007977318" upper="0.6981317007977318" velocity="2.0"/>
+    <dynamics damping="0.1"/>
+  </joint>
+  <gazebo reference="lh_THJ2">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <gazebo reference="lh_thmiddle">
+    <selfCollide>true</selfCollide>
+  <material>Gazebo/Grey</material></gazebo>
+  <link name="lh_thdistal">
+    <inertial>
+      <mass value="0.016"/>
+      <origin rpy="0 0 0" xyz="0 0 0.01375"/>
+      <inertia ixx="0.0000021" ixy="0.0" ixz="0.0" iyy="0.0000022" iyz="0.0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_thdistal_visual">
+        <mesh filename="package://ur10e_shadow/meshes/hand/th_distal_pst.stl"/>
+      </geometry>
+      <material name="shadow_thmiddle_material">
+        <color rgba="0.2 0.2 0.2 1.0"/>
+      </material>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry name="lh_thmiddle_collision_geom">
+        <mesh filename="package://ur10e_shadow/meshes/hand/th_distal_pst_hull.stl"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lh_THJ1" type="revolute">
+    <parent link="lh_thmiddle"/>
+    <child link="lh_thdistal"/>
+    <origin rpy="0 0 0" xyz="0 0 0.032"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="1.0" lower="-0.2617993877991494" upper="1.5707963267948966" velocity="4.0"/>
+    <dynamics damping="0.2"/>
+  </joint>
+  <gazebo reference="lh_THJ1">
+    <provideFeedback>1</provideFeedback>
+    <implicitSpringDamper>1</implicitSpringDamper>
+  </gazebo>
+  <link name="lh_thtip">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="0.0" ixy="0.0" ixz="0.0" iyy="0.0" iyz="0.0" izz="0.0"/>
+    </inertial>
+  </link>
+  <joint name="lh_thtip_fixed" type="fixed">
+    <parent link="lh_thdistal"/>
+    <child link="lh_thtip"/>
+    <origin rpy="0 0 0" xyz="0 0 0.0275"/>
+  </joint>
+  <gazebo reference="lh_thdistal">
+    <sensor name="lh_thdistal_contact" type="contact">
+      <always_on>1</always_on>
+      <update_rate>50</update_rate>
+      <contact>
+        <collision>lh_thdistal_collision</collision>
+        <topic>lh_thdistal_collision</topic>
+      </contact>
+      <plugin filename="libgazebo_ros_bumper.so" name="lh_thdistal_gazebo_ros_bumper_controller">
+        <alwaysOn>true</alwaysOn>
+        <frameName>world</frameName>
+        <updateRate>50</updateRate>
+        <bumperTopicName>/ur10e_shadow/thumb_contacts</bumperTopicName>
+      </plugin>
+    </sensor>
+    <mu1 value="1.0"/>
+    <mu2 value="1.0"/>
+    <kp value="10000000.0"/>
+    <kd value="1.0"/>
+    <selfCollide>true</selfCollide>
+    <material>Gazebo/SkyBlue</material>
+  </gazebo>
+  <joint name="world_joint" type="fixed">
+    <parent link="world"/>
+    <child link="base_link"/>
+    <origin rpy="0.0 0.0 0.0" xyz="0.0 0.0 0.0"/>
+  </joint>
+  <joint name="la_arm_to_hand" type="fixed">
+    <parent link="la_flange"/>
+    <child link="lh_forearm"/>
+    <origin rpy="1.5707963267948966 3.141592653589793 1.5707963267948966" xyz="0.0 0.0 0.0"/>
+  </joint>
+  <link name="tool0"/>
+  <joint name="shadow_tool0" type="fixed">
+    <parent link="lh_palm"/>
+    <child link="tool0"/>
+    <origin xyz="0 0 0" rpy="0 1.5707963267948966 -1.5707963267948966"/>
+  </joint>
+  <link name="palm_tcp"/>
+  <joint name="shadow_palm_tcp" type="fixed">
+    <parent link="lh_palm"/>
+    <child link="palm_tcp"/>
+    <origin xyz="0 -0.01 0.048" rpy="0 0 0"/>
+  </joint>
+  <transmission name="la_shoulder_pan_joint_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="la_shoulder_pan_joint">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="la_shoulder_pan_joint_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="la_shoulder_lift_joint_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="la_shoulder_lift_joint">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="la_shoulder_lift_joint_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="la_elbow_joint_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="la_elbow_joint">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="la_elbow_joint_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="la_wrist_1_joint_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="la_wrist_1_joint">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="la_wrist_1_joint_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="la_wrist_2_joint_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="la_wrist_2_joint">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="la_wrist_2_joint_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="la_wrist_3_joint_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="la_wrist_3_joint">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="la_wrist_3_joint_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_WRJ2_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_WRJ2">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_WRJ2_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_WRJ1_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_WRJ1">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_WRJ1_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_FFJ4_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_FFJ4">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_FFJ4_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_FFJ3_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_FFJ3">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_FFJ3_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_FFJ2_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_FFJ2">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_FFJ2_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_FFJ1_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_FFJ1">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_FFJ1_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_MFJ4_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_MFJ4">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_MFJ4_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_MFJ3_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_MFJ3">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_MFJ3_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_MFJ2_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_MFJ2">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_MFJ2_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_MFJ1_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_MFJ1">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_MFJ1_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_RFJ4_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_RFJ4">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_RFJ4_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_RFJ3_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_RFJ3">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_RFJ3_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_RFJ2_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_RFJ2">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_RFJ2_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_RFJ1_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_RFJ1">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_RFJ1_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_LFJ5_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_LFJ5">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_LFJ5_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_LFJ4_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_LFJ4">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_LFJ4_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_LFJ3_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_LFJ3">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_LFJ3_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_LFJ2_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_LFJ2">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_LFJ2_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_LFJ1_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_LFJ1">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_LFJ1_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_THJ5_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_THJ5">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_THJ5_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_THJ4_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_THJ4">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_THJ4_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_THJ3_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_THJ3">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_THJ3_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_THJ2_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_THJ2">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_THJ2_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+  <transmission name="lh_THJ1_trans">
+    <type>transmission_interface/SimpleTransmission</type>
+    <joint name="lh_THJ1">
+      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>
+    </joint>
+    <actuator name="lh_THJ1_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+  </transmission>
+</robot>
